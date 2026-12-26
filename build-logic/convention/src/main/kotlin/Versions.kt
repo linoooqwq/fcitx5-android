@@ -20,6 +20,12 @@ object Versions {
     const val baseVersionCode = 11
     const val baseVersionName = "0.1.3-hw.1"
 
+    // CMake's project(VERSION ...) only accepts a numeric dotted version
+    // (e.g. "0.1.3"); the "-hw.1" fork suffix is for the Android versionName
+    // only, so strip it (and anything after '-') before passing to CMake.
+    val cmakeVersionName: String
+        get() = baseVersionName.substringBefore('-')
+
     val supportedABIs = setOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
     const val fallbackABI = "arm64-v8a"
 
