@@ -36,6 +36,11 @@ object DataManager {
 
     const val PLUGIN_INTENT = "${BuildConfig.APPLICATION_ID}.plugin.MANIFEST"
 
+    // Upstream applicationId, kept so that official plugins (e.g. RIME and
+    // 雾凇词库) built against org.fcitx.fcitx5.android are still detected by
+    // this fork, whose applicationId is org.fcitx.fcitx5.android.handwrite.
+    const val UPSTREAM_PLUGIN_INTENT = "org.fcitx.fcitx5.android.plugin.MANIFEST"
+
     private val lock = ReentrantLock()
 
     private val json by lazy { Json { prettyPrint = true } }
@@ -90,17 +95,31 @@ object DataManager {
 
         val pm = appContext.packageManager
 
-        val pluginPackages = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.queryIntentActivities(
-                Intent(PLUGIN_INTENT),
-                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
-            )
-        } else {
-            pm.queryIntentActivities(Intent(PLUGIN_INTENT), PackageManager.MATCH_ALL)
-        }.map {
-            it.activityInfo.packageName
+        // Query plugin packages for one intent action.
+        // Both our own applicationId and the upstream one are queried so that
+        // official plugins are visible to this fork despite its different
+        // applicationId.
+        fun queryPluginPackages(intentAction: String): List<String> {
+            val intent = Intent(intentAction)
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(
+                    intent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
+                )
+            } else {
+                pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+            }.map { it.activityInfo.packageName }
         }
 
+        val ownPluginPackages = queryPluginPackages(PLUGIN_INTENT)
+        val upstreamPluginPackages = queryPluginPackages(UPSTREAM_PLUGIN_INTENT)
+        // Deduplicate by packageName, keeping our own applicationId match
+        // first: a package answering both intents is the same plugin and must
+        // only be parsed and loaded once.
+        val pluginPackages = (ownPluginPackages + upstreamPluginPackages).distinct()
+
+        Timber.d("Detected plugin packages (own): ${ownPluginPackages.joinToString()}")
+        Timber.d("Detected plugin packages (upstream): ${upstreamPluginPackages.joinToString()}")
         Timber.d("Detected plugin packages: ${pluginPackages.joinToString()}")
 
         // Parse plugin.xml

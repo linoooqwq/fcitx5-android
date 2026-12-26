@@ -21,6 +21,13 @@
         <intent>
             <action android:name="${applicationId}.plugin.MANIFEST" />
         </intent>
+        <!-- Upstream plugin intent, so official RIME plugins built against
+             org.fcitx.fcitx5.android stay visible on Android 11+ despite this
+             fork's different applicationId. Must match UPSTREAM_PLUGIN_INTENT
+             in DataManager, otherwise queryIntentActivities() returns empty. -->
+        <intent>
+            <action android:name="org.fcitx.fcitx5.android.plugin.MANIFEST" />
+        </intent>
         <intent>
             <action android:name="android.view.InputMethod" />
         </intent>
