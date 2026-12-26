@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name_release">小企鹅手写版</string>
+    <string name="app_name_release">墨聿</string>
     <string name="app_name_debug">小企鹅手写版 (调试)</string>
     <string name="save">保存</string>
     <string name="input_methods">输入法</string>
