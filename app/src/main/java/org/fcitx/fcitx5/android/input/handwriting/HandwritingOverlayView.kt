@@ -1,0 +1,377 @@
+package org.fcitx.fcitx5.android.input.handwriting
+
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RectF
+import android.os.SystemClock
+import android.util.AttributeSet
+import android.view.MotionEvent
+import android.view.View
+import kotlin.math.abs
+
+class HandwritingOverlayView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0,
+    strokeWidthDp: Float = DEFAULT_STROKE_WIDTH_DP,
+    inkColor: Int = Color.BLACK
+) : View(context, attrs, defStyleAttr) {
+
+    private val painter = OverlayPainter(initialStrokeWidthDp = strokeWidthDp, initialInkColor = inkColor)
+
+    init {
+        visibility = GONE
+        isClickable = false
+        isLongClickable = false
+        background = null
+    }
+
+    fun setStrokeWidthDp(strokeWidthDp: Float) {
+        painter.setStrokeWidthDp(strokeWidthDp)
+    }
+
+    fun setBounds(left: Float, top: Float, right: Float, bottom: Float) {
+        painter.setBounds(left, top, right, bottom)
+    }
+
+    fun setInkColor(color: Int) {
+        painter.setInkColor(color)
+    }
+
+    override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
+        super.onSizeChanged(width, height, oldWidth, oldHeight)
+        painter.onSizeChanged(width, height)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        painter.draw(canvas)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val timestamp = SystemClock.uptimeMillis()
+        val bounds = painter.bounds
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (!bounds.contains(event.x, event.y)) return false
+                parent?.requestDisallowInterceptTouchEvent(true)
+                painter.addMotionPoint(event.x, event.y, timestamp, isStrokeStart = true)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (painter.isDrawing) {
+                    painter.addMotionPoint(
+                        event.x.coerceIn(bounds.left, bounds.right),
+                        event.y.coerceIn(bounds.top, bounds.bottom),
+                        timestamp
+                    )
+                    return true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (painter.isDrawing) {
+                    painter.addMotionPoint(
+                        event.x.coerceIn(bounds.left, bounds.right),
+                        event.y.coerceIn(bounds.top, bounds.bottom),
+                        timestamp,
+                        isStrokeEnd = true
+                    )
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    return true
+                }
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    private inner class OverlayPainter(
+        initialStrokeWidthDp: Float,
+        initialInkColor: Int
+    ) : IHandwritingPainter {
+
+        private val pointBuffer = ArrayDeque<TouchPoint>()
+        private val activePath = Path()
+        private val activeStrokeBounds = RectF()
+        private val strokeDirtyRect = RectF()
+        private val _bounds = RectF()
+
+        private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = initialInkColor
+            strokeWidth = initialStrokeWidthDp * resources.displayMetrics.density
+        }
+        private val fadePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            alpha = FADE_STEP_ALPHA
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+        }
+
+        private var offscreenBitmap: Bitmap? = null
+        private var offscreenCanvas: Canvas? = null
+        private var lastRawPoint: TouchPoint? = null
+        private var lastSmoothedPoint: TouchPoint? = null
+        private var hasSmoothedSegment = false
+        private var hasCustomBounds = false
+        private var remainingFadeSteps = 0
+
+        val bounds: RectF get() = _bounds
+        val isDrawing: Boolean get() = lastRawPoint != null
+
+        private val flushBufferedPointsRunnable = Runnable { flushBufferedPoints() }
+        private val fadeStepRunnable = object : Runnable {
+            override fun run() {
+                if (remainingFadeSteps <= 0) return
+                eraseOneFadeStep()
+                remainingFadeSteps--
+                if (remainingFadeSteps > 0) {
+                    handler?.postDelayed(this, fadeIntervalMillis())
+                }
+            }
+        }
+
+        override fun addMotionPoint(
+            x: Float,
+            y: Float,
+            timestampMillis: Long,
+            isStrokeStart: Boolean,
+            isStrokeEnd: Boolean
+        ) {
+            val point = TouchPoint(x, y, timestampMillis)
+            if (isStrokeStart) {
+                startStroke(point)
+                invalidateStroke()
+                return
+            }
+            if (!isDrawing) return
+
+            val previous = lastRawPoint
+            if (previous != null &&
+                abs(point.x - previous.x) < minMoveDistancePx &&
+                abs(point.y - previous.y) < minMoveDistancePx
+            ) {
+                return
+            }
+
+            pointBuffer.addLast(point)
+            lastRawPoint = point
+            flushBufferedPoints(beforeTimestampMillis = timestampMillis - POINT_BUFFER_DELAY_MILLIS)
+            handler?.removeCallbacks(flushBufferedPointsRunnable)
+            handler?.postDelayed(flushBufferedPointsRunnable, POINT_BUFFER_DELAY_MILLIS)
+
+            if (isStrokeEnd) finishStroke()
+        }
+
+        override fun draw(canvas: Canvas) {
+            ensureOffscreenBitmap()
+            offscreenBitmap?.let { bitmap ->
+                canvas.drawBitmap(bitmap, 0f, 0f, null)
+            }
+            canvas.drawPath(activePath, inkPaint)
+        }
+
+        override fun clear() {
+            cancelPendingWork()
+            resetActiveStroke()
+            offscreenBitmap?.eraseColor(Color.TRANSPARENT)
+            invalidate()
+        }
+
+        override fun fadeOut() {
+            cancelPendingWork()
+            resetActiveStroke()
+            ensureOffscreenBitmap()
+            remainingFadeSteps = FADE_STEP_COUNT
+            handler?.postDelayed(fadeStepRunnable, fadeIntervalMillis())
+        }
+
+        override fun setBounds(left: Float, top: Float, right: Float, bottom: Float) {
+            require(right > left) { "Right must be greater than left" }
+            require(bottom > top) { "Bottom must be greater than top" }
+            _bounds.set(left, top, right, bottom)
+            hasCustomBounds = true
+        }
+
+        fun setStrokeWidthDp(strokeWidthDp: Float) {
+            require(strokeWidthDp > 0f) { "Stroke width must be positive" }
+            inkPaint.strokeWidth = strokeWidthDp * resources.displayMetrics.density
+        }
+
+        fun setInkColor(color: Int) {
+            inkPaint.color = color
+        }
+
+        fun onSizeChanged(width: Int, height: Int) {
+            if (width <= 0 || height <= 0) return
+            if (!hasCustomBounds) {
+                _bounds.set(0f, 0f, width.toFloat(), height.toFloat())
+            }
+            recreateOffscreenBitmap(width, height)
+        }
+
+        private fun startStroke(point: TouchPoint) {
+            cancelPendingWork()
+            resetActiveStroke()
+            lastRawPoint = point
+            lastSmoothedPoint = point
+            activePath.moveTo(point.x, point.y)
+            activeStrokeBounds.set(point.x, point.y, point.x, point.y)
+        }
+
+        private fun finishStroke() {
+            handler?.removeCallbacks(flushBufferedPointsRunnable)
+            flushBufferedPoints(beforeTimestampMillis = Long.MAX_VALUE)
+            val finalPoint = lastRawPoint
+            if (finalPoint != null && lastSmoothedPoint != null && !hasSmoothedSegment) {
+                drawDot(finalPoint.x, finalPoint.y)
+            } else if (finalPoint != null &&
+                lastSmoothedPoint != null &&
+                finalPoint != lastSmoothedPoint
+            ) {
+                activePath.quadTo(
+                    lastSmoothedPoint!!.x,
+                    lastSmoothedPoint!!.y,
+                    finalPoint.x,
+                    finalPoint.y
+                )
+                hasSmoothedSegment = true
+            }
+            commitActiveStroke()
+            resetActiveStroke()
+            invalidate()
+        }
+
+        private fun flushBufferedPoints(beforeTimestampMillis: Long = Long.MAX_VALUE) {
+            while (pointBuffer.isNotEmpty() && pointBuffer.first().timestampMillis <= beforeTimestampMillis) {
+                val point = pointBuffer.removeFirst()
+                appendSmoothedPoint(point)
+            }
+            if (pointBuffer.isNotEmpty() || hasSmoothedSegment) {
+                invalidateStroke()
+            }
+        }
+
+        private fun appendSmoothedPoint(point: TouchPoint) {
+            val previous = lastSmoothedPoint
+            if (previous == null) {
+                activePath.moveTo(point.x, point.y)
+                lastSmoothedPoint = point
+                expandStrokeBounds(point.x, point.y)
+                return
+            }
+
+            val midX = (previous.x + point.x) * 0.5f
+            val midY = (previous.y + point.y) * 0.5f
+            activePath.quadTo(previous.x, previous.y, midX, midY)
+            lastSmoothedPoint = point
+            hasSmoothedSegment = true
+            expandStrokeBounds(point.x, point.y)
+        }
+
+        private fun drawDot(x: Float, y: Float) {
+            val bitmapCanvas = ensureOffscreenBitmapCanvas() ?: return
+            val radius = inkPaint.strokeWidth * 0.5f
+            val dotPaint = Paint(inkPaint).apply { style = Paint.Style.FILL }
+            bitmapCanvas.drawCircle(x, y, radius, dotPaint)
+            expandStrokeBounds(x + radius, y + radius)
+            expandStrokeBounds(x - radius, y - radius)
+        }
+
+        private fun commitActiveStroke() {
+            val bitmapCanvas = ensureOffscreenBitmapCanvas() ?: return
+            if (hasSmoothedSegment) {
+                bitmapCanvas.drawPath(activePath, inkPaint)
+            }
+            strokeDirtyRect.set(activeStrokeBounds)
+            strokeDirtyRect.inset(-dirtyRectPadding(), -dirtyRectPadding())
+            invalidate(strokeDirtyRect)
+        }
+
+        private fun expandStrokeBounds(x: Float, y: Float) {
+            activeStrokeBounds.union(x, y, x, y)
+        }
+
+        private fun invalidateStroke() {
+            strokeDirtyRect.set(activeStrokeBounds)
+            strokeDirtyRect.inset(-dirtyRectPadding(), -dirtyRectPadding())
+            invalidate(strokeDirtyRect)
+        }
+
+        private fun dirtyRectPadding(): Float = inkPaint.strokeWidth / 2f + DIRTY_RECT_PADDING
+
+        private fun resetActiveStroke() {
+            pointBuffer.clear()
+            activePath.reset()
+            activeStrokeBounds.setEmpty()
+            lastRawPoint = null
+            lastSmoothedPoint = null
+            hasSmoothedSegment = false
+        }
+
+        private fun cancelPendingWork() {
+            handler?.removeCallbacks(flushBufferedPointsRunnable)
+            handler?.removeCallbacks(fadeStepRunnable)
+            remainingFadeSteps = 0
+        }
+
+        private fun ensureOffscreenBitmap() {
+            if (offscreenBitmap == null && width > 0 && height > 0) {
+                recreateOffscreenBitmap(width, height)
+            }
+        }
+
+        private fun ensureOffscreenBitmapCanvas(): Canvas? {
+            ensureOffscreenBitmap()
+            return offscreenCanvas
+        }
+
+        private fun recreateOffscreenBitmap(width: Int, height: Int) {
+            val oldBitmap = offscreenBitmap
+            val newBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val newCanvas = Canvas(newBitmap)
+            if (oldBitmap != null && !oldBitmap.isRecycled) {
+                newCanvas.drawBitmap(oldBitmap, 0f, 0f, null)
+                oldBitmap.recycle()
+            }
+            offscreenBitmap = newBitmap
+            offscreenCanvas = newCanvas
+        }
+
+        private fun eraseOneFadeStep() {
+            val bitmapCanvas = ensureOffscreenBitmapCanvas() ?: return
+            val bitmap = offscreenBitmap ?: return
+            bitmapCanvas.drawRect(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat(), fadePaint)
+            invalidate()
+        }
+
+        private fun fadeIntervalMillis(): Long {
+            return if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                LANDSCAPE_FADE_INTERVAL_MILLIS
+            } else {
+                PORTRAIT_FADE_INTERVAL_MILLIS
+            }
+        }
+
+        private val minMoveDistancePx: Float
+            get() = NOISE_FILTER_DISTANCE_DP * resources.displayMetrics.density
+    }
+
+    companion object {
+        private const val DEFAULT_STROKE_WIDTH_DP = 6f
+        private const val NOISE_FILTER_DISTANCE_DP = 1.5f
+        private const val POINT_BUFFER_DELAY_MILLIS = 150L
+        private const val FADE_STEP_COUNT = 5
+        private const val FADE_STEP_ALPHA = 48
+        private const val DIRTY_RECT_PADDING = 2f
+        private const val PORTRAIT_FADE_INTERVAL_MILLIS = 200L
+        private const val LANDSCAPE_FADE_INTERVAL_MILLIS = 400L
+    }
+}
