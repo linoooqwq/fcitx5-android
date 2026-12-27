@@ -316,15 +316,15 @@
     <string name="emoji_skin_tone_type_6">🏿 深膚色 (Type-6)</string>
     <string name="hide_unsupported_emojis">隱藏不支援的表情</string>
     <string name="preferred_voice_input">首選語音輸入</string>
-<string name="handwriting_panel_title">手写输入</string>
-<string name="handwriting_canvas_hint">在此手写单字（支持手指与手写笔）</string>
-<string name="handwriting_undo_stroke">撤销一笔</string>
-<string name="handwriting_back_keyboard">返回键盘</string>
-<string name="handwriting_clear">清空</string>
-<string name="handwriting_backspace">退格</string>
-<string name="handwriting_space">空格</string>
-<string name="handwriting_enter">回车</string>
-<string name="handwriting_loading">正在加载离线手写字库…</string>
-<string name="handwriting_load_failed">手写字库加载失败</string>
-<string name="handwriting_no_match">未识别到匹配汉字，请重试</string>
+    <string name="handwriting_panel_title">手寫輸入</string>
+    <string name="handwriting_canvas_hint">在此手寫單字（支援手指與手寫筆）</string>
+    <string name="handwriting_undo_stroke">復原一筆</string>
+    <string name="handwriting_back_keyboard">返回鍵盤</string>
+    <string name="handwriting_clear">清空</string>
+    <string name="handwriting_backspace">退格</string>
+    <string name="handwriting_space">空格</string>
+    <string name="handwriting_enter">Enter</string>
+    <string name="handwriting_loading">正在載入離線手寫字庫…</string>
+    <string name="handwriting_load_failed">手寫字庫載入失敗</string>
+    <string name="handwriting_no_match">未辨識到相符漢字，請重試</string>
 </resources>
