@@ -49,8 +49,8 @@ jobs:
         env:
           # Pin the fork version name. The repo's buildVersionName reads this
           # env var first (see ProjectExtensions.kt); without it, git describe
-          # would yield e.g. "0.1.3-3-g<sha>" instead of 0.1.3-hw.1.
-          BUILD_VERSION_NAME: 0.1.3-hw.1
+          # would yield e.g. "0.1.3-3-g<sha>" instead of 0.1.3-hw.2.
+          BUILD_VERSION_NAME: 0.1.3-hw.2
           # CI builds arm64-v8a only: both test devices (Y700, V50S) are
           # 64-bit, and building all 4 ABIs (armeabi-v7a, arm64-v8a, x86,
           # x86_64) is much heavier. This is the repo's own mechanism:
