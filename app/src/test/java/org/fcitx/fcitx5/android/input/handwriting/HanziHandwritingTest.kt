@@ -1,0 +1,90 @@
+package org.fcitx.fcitx5.android.input.handwriting
+
+import org.fcitx.fcitx5.android.input.handwriting.HanziLookupCore
+import org.junit.Before
+import org.junit.Assert
+import org.junit.Test
+import java.io.File
+
+class HanziHandwritingTest {
+
+    @Before
+    fun loadDatasets() {
+        HanziLookupCore.loadDatasetsForTest(
+            loadDataset("bundled/handwriting/mmah.json"),
+            loadDataset("bundled/handwriting/orig.json")
+        )
+    }
+
+    private fun loadDataset(relativePath: String): String {
+        val file = File("src/main/assets").resolve(relativePath)
+        Assert.assertTrue("Missing handwriting dataset: ${file.absolutePath}", file.isFile)
+        return file.readText(Charsets.UTF_8)
+    }
+
+    private fun recognize(vararg strokes: List<Pair<Float, Float>>): List<String> =
+        HanziLookupCore.recognizeRaw(strokes.toList(), 200f, 200f, 8)
+
+    /** Straight segment from (x1, y1) to (x2, y2), inclusive, as one stroke. */
+    private fun line(x1: Float, y1: Float, x2: Float, y2: Float, n: Int = 21): List<Pair<Float, Float>> =
+        (0 until n).map { i ->
+            val t = i.toFloat() / (n - 1)
+            (x1 + (x2 - x1) * t) to (y1 + (y2 - y1) * t)
+        }
+
+    /** Two segments joined into one stroke (e.g. 横折), sharing the corner point. */
+    private fun turn(
+        x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float
+    ): List<Pair<Float, Float>> = line(x1, y1, x2, y2) + line(x2, y2, x3, y3).drop(1)
+
+    @Test
+    fun recognizesOne() {
+        val result = recognize(
+            (0..20).map { (40f + it * 6f) to 100f }
+        )
+        Assert.assertTrue("Candidates: $result", result.contains("一"))
+    }
+
+    @Test
+    fun recognizesTen() {
+        val result = recognize(
+            (0..20).map { (60f + it * 4f) to 50f },
+            (0..20).map { 100f to (60f + it * 5f) }
+        )
+        Assert.assertTrue("Candidates: $result", result.contains("十"))
+    }
+
+    @Test
+    fun recognizesKou() {
+        // 口: 竖, 横折, 横 (dataset: 3 strokes, 4 sub-strokes)
+        val result = recognize(
+            line(60f, 60f, 60f, 160f),
+            turn(60f, 60f, 140f, 60f, 140f, 160f),
+            line(60f, 160f, 140f, 160f)
+        )
+        Assert.assertTrue("Candidates: $result", result.contains("口"))
+    }
+
+    @Test
+    fun recognizesDa() {
+        // 大: 横, 撇, 捺 (捺 with flattening tail; dataset: 3 strokes, 4 sub-strokes in MMAH)
+        val result = recognize(
+            line(40f, 60f, 160f, 60f),
+            line(105f, 60f, 55f, 155f),
+            turn(95f, 70f, 130f, 130f, 155f, 148f)
+        )
+        Assert.assertTrue("Candidates: $result", result.contains("大"))
+    }
+
+    @Test
+    fun recognizesZhong() {
+        // 中: 竖 (through), 横折, 横, 竖 (dataset: 4 strokes, 5-6 sub-strokes)
+        val result = recognize(
+            line(100f, 40f, 100f, 170f),
+            turn(60f, 60f, 140f, 60f, 140f, 150f),
+            line(60f, 150f, 140f, 150f),
+            line(60f, 60f, 60f, 150f)
+        )
+        Assert.assertTrue("Candidates: $result", result.contains("中"))
+    }
+}
