@@ -45,6 +45,9 @@ jobs:
           echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
           echo "BUILD_DATE=$(date -u +%Y%m%d)" >> "$GITHUB_ENV"
 
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest
+
       - name: Build Release APK
         env:
           # Pin the fork version name. The repo's buildVersionName reads this
