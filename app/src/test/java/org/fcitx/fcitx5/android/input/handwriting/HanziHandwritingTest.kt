@@ -42,7 +42,7 @@ class HanziHandwritingTest {
         val result = recognize(
             (0..20).map { (40f + it * 6f) to 100f }
         )
-        Assert.assertTrue("Candidates: $result", result.contains("一"))
+        Assert.assertEquals("Candidates: $result", "一", result.firstOrNull())
     }
 
     @Test
@@ -51,7 +51,7 @@ class HanziHandwritingTest {
             (0..20).map { (60f + it * 4f) to 50f },
             (0..20).map { 100f to (60f + it * 5f) }
         )
-        Assert.assertTrue("Candidates: $result", result.contains("十"))
+        Assert.assertEquals("Candidates: $result", "十", result.firstOrNull())
     }
 
     @Test
@@ -62,7 +62,7 @@ class HanziHandwritingTest {
             turn(60f, 60f, 140f, 60f, 140f, 160f),
             line(60f, 160f, 140f, 160f)
         )
-        Assert.assertTrue("Candidates: $result", result.contains("口"))
+        Assert.assertEquals("Candidates: $result", "口", result.firstOrNull())
     }
 
     @Test
@@ -73,7 +73,7 @@ class HanziHandwritingTest {
             line(105f, 60f, 55f, 155f),
             turn(95f, 70f, 130f, 130f, 155f, 148f)
         )
-        Assert.assertTrue("Candidates: $result", result.contains("大"))
+        Assert.assertEquals("Candidates: $result", "大", result.firstOrNull())
     }
 
     @Test
@@ -85,6 +85,6 @@ class HanziHandwritingTest {
             line(60f, 150f, 140f, 150f),
             line(60f, 60f, 60f, 150f)
         )
-        Assert.assertTrue("Candidates: $result", result.contains("中"))
+        Assert.assertEquals("Candidates: $result", "中", result.firstOrNull())
     }
 }

@@ -12,6 +12,7 @@ import android.graphics.PointF
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import org.fcitx.fcitx5.android.R
@@ -23,7 +24,7 @@ import kotlin.math.hypot
 /**
  * Smooth quadratic-Bezier handwriting canvas with subtle Mi-zi-ge guide lines,
  * finger + active stylus (S-Pen) pressure tuning, undo-last-stroke, instant stroke callbacks,
- * single-active-pointer multi-touch isolation, and post-commit ink fade-out.
+ * single-active-pointer multi-touch isolation, and explicit fade-and-clear.
  */
 @SuppressLint("ViewConstructor")
 class HandwritingCanvasView(
@@ -53,6 +54,7 @@ class HandwritingCanvasView(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var remainingFadeSteps = 0
+    private var fadeClearPending = false
     private var inkFade = 1f
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -104,9 +106,9 @@ class HandwritingCanvasView(
     private val fadeStepRunnable = object : Runnable {
         override fun run() {
             if (remainingFadeSteps <= 0) return
-            inkFade *= 1f - FADE_STEP_ALPHA / 255f
-            applyInkAlpha()
             remainingFadeSteps--
+            inkFade = remainingFadeSteps.toFloat() / FADE_STEP_COUNT
+            applyInkAlpha()
             if (remainingFadeSteps > 0) {
                 mainHandler.postDelayed(this, fadeIntervalMillis())
             } else {
@@ -114,6 +116,7 @@ class HandwritingCanvasView(
                 // Intentionally no emitSnapshot(): the candidate strip keeps the last result.
                 strokes.clear()
                 activeStroke = null
+                fadeClearPending = false
                 inkFade = 1f
                 applyInkAlpha()
             }
@@ -198,10 +201,22 @@ class HandwritingCanvasView(
                 if (activeStroke != null) {
                     commitActiveStroke(lastX, lastY)
                 }
-                cancelFade()
                 if (strokes.size >= HanziHandwritingEngine.MAX_CHARACTER_STROKE_COUNT) {
+                    performHapticFeedback(HapticFeedbackConstants.REJECT)
                     activePointerId = null
                     return true
+                }
+                if (fadeClearPending) {
+                    mainHandler.removeCallbacks(fadeStepRunnable)
+                    remainingFadeSteps = 0
+                    strokes.clear()
+                    activeStroke = null
+                    fadeClearPending = false
+                    inkFade = 1f
+                    applyInkAlpha()
+                    invalidate()
+                } else {
+                    cancelFade()
                 }
                 parent?.requestDisallowInterceptTouchEvent(true)
                 activePointerId = event.getPointerId(0)
@@ -305,8 +320,7 @@ class HandwritingCanvasView(
     /**
      * Finalizes the in-progress stroke at (x, y). A tap (no movement past the noise filter)
      * stays a single-point stroke and is drawn as a dot; any longer stroke extends its smoothed
-     * path to the finger-up position. The snapshot is emitted before the fade starts so the
-     * recogniser always receives the full stroke list.
+     * path to the finger-up position. The snapshot contains the full accumulated stroke list.
      */
     private fun commitActiveStroke(x: Float, y: Float) {
         val st = activeStroke ?: return
@@ -320,7 +334,6 @@ class HandwritingCanvasView(
         parent?.requestDisallowInterceptTouchEvent(false)
         invalidate()
         emitSnapshot()
-        fadeOut()
     }
 
     private fun discardActiveStroke() {
@@ -335,19 +348,21 @@ class HandwritingCanvasView(
     }
 
     /**
-     * Fades the committed ink away after a stroke commits. Recognition has already received
-     * its snapshot from [emitSnapshot] before this runs. Starting a new stroke, undo or clear
-     * cancels the pending fade and restores full ink opacity.
+     * Fades committed ink away before clearing it. Recognition receives snapshots through
+     * [emitSnapshot]. Undo or clear cancels the pending fade and restores full ink opacity;
+     * starting the next character discards the old ink immediately.
      */
-    private fun fadeOut() {
+    fun fadeOutAndClear() {
         cancelFade()
         if (strokes.isEmpty()) return
+        fadeClearPending = true
         remainingFadeSteps = FADE_STEP_COUNT
         mainHandler.postDelayed(fadeStepRunnable, fadeIntervalMillis())
     }
 
     private fun cancelFade() {
         mainHandler.removeCallbacks(fadeStepRunnable)
+        fadeClearPending = false
         if (remainingFadeSteps == 0) return
         remainingFadeSteps = 0
         inkFade = 1f
@@ -385,7 +400,6 @@ class HandwritingCanvasView(
 
     companion object {
         private const val FADE_STEP_COUNT = 5
-        private const val FADE_STEP_ALPHA = 48
         private const val PORTRAIT_FADE_INTERVAL_MILLIS = 200L
         private const val LANDSCAPE_FADE_INTERVAL_MILLIS = 400L
     }

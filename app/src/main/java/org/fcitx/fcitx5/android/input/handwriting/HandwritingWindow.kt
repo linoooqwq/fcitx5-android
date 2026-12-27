@@ -140,7 +140,8 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
                     accent = false,
                     sound = InputFeedbacks.SoundEffect.Standard
                 ) {
-                    canvasView.clear()
+                    canvasView.fadeOutAndClear()
+                    renderIdlePunctuations()
                 },
                 LinearLayout.LayoutParams(matchParent, 0, 1f).apply { bottomMargin = dp(4) }
             )
@@ -332,7 +333,8 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
                         KeyAction.CommitAction(ch),
                         KeyActionListener.Source.Keyboard
                     )
-                    canvasView.clear()
+                    canvasView.fadeOutAndClear()
+                    renderIdlePunctuations()
                 }
             }
             candidateContainer.addView(
@@ -380,6 +382,7 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
                         KeyAction.CommitAction(sym),
                         KeyActionListener.Source.Keyboard
                     )
+                    canvasView.fadeOutAndClear()
                 }
             }
             candidateContainer.addView(
