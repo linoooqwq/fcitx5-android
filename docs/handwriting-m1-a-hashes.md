@@ -26,12 +26,12 @@
 
 | 文件 | 源 SHA-256 | 落盘新 SHA-256 |
 | --- | --- | --- |
-| app/src/main/java/org/fcitx/fcitx5/android/input/handwriting/HandwritingWindow.kt | b9f2a1a82a0b7edbb92d3304e3eb90a34a3f69c8db3f20e18bed22009f4b3abc | 01ab233c074774074fa1711684d5b5fb0a9e34973df07a8a3dd316a6ddc3ffa4 |
+| app/src/main/java/org/fcitx/fcitx5/android/input/handwriting/HandwritingWindow.kt | b9f2a1a82a0b7edbb92d3304e3eb90a34a3f69c8db3f20e18bed22009f4b3abc | dc028d8c925edd2da86ebf2d3698adf374adaa1f0b6e380387426120594aacd3 |
 
 HandwritingWindow.kt 的修改内容：
 
 1. 删除 `import org.fcitx.fcitx5.android.input.keyboard.T9PinyinCatalog`；
-2. 在类内新增 `private val idlePunctuations = listOf(",", "。", "？", "！", "、", "：", "；", "“", "”")`；
+2. 在类内新增 `private val idlePunctuations = listOf("，", "。", "？", "！", "、", "：", "；", "“", "”")`（第一轮返修：第一项半角逗号 U+002C 改为全角逗号 U+FF0C，其余 8 项不变）；
 3. `renderIdlePunctuations()` 中的 `T9PinyinCatalog.idlePunctuations.forEach` 改为 `idlePunctuations.forEach`。
 
 ## 字符串（3 个 strings.xml，各 11 条）
@@ -48,3 +48,26 @@ handwriting_back_keyboard、handwriting_clear、handwriting_backspace、handwrit
 handwriting_enter、handwriting_loading、handwriting_load_failed、handwriting_no_match。
 
 每个文件中 `handwriting_` 出现次数均为 11。
+
+## 提交与推送结果
+
+- 提交：`d93b865f6e128a3cc4614974675f0fa5462eec21`（m1-a port handwriting files strings and draw icon Step 2 M1-A），共 12 个文件。
+- 推送：本次 DSH 会话内未执行（会话无可用凭据），未尝试推送；`git push origin m1-a-port` 待验收员另行推送（尚未成功）。
+- 本地分支 `m1-a-port` 在基线 `3fdd1023` 之上共 2 个提交（本次返修 amend 并入最新提交，未新增第三个提交）。
+
+## 第一轮返修（标点码位）
+
+- 已将 `HandwritingWindow.kt` 的 `idlePunctuations` 第一项由半角英文逗号 U+002C 改为全角逗号 U+FF0C，其余 8 项及文件其他位置未动。
+- 9 项码位核对：U+FF0C、U+3002、U+FF1F、U+FF01、U+3001、U+FF1A、U+FF1B、U+201C、U+201D。
+- 新 SHA-256：`dc028d8c925edd2da86ebf2d3698adf374adaa1f0b6e380387426120594aacd3`。
+
+## 遗留问题
+
+- 推送待验收员另行执行（本会话无凭据，见上）。除此之外无遗留问题。
+
+## 第一轮返修结果汇总（2026-12-27）
+
+- 9 项标点码位核对：U+FF0C、U+3002、U+FF1F、U+FF01、U+3001、U+FF1A、U+FF1B、U+201C、U+201D（与要求一致）。
+- HandwritingWindow.kt 新 SHA-256：`dc028d8c925edd2da86ebf2d3698adf374adaa1f0b6e380387426120594aacd3`。
+- amend 后最新提交：`8f7534c1afc9b9002929d1b566d9b96bb3b09112`；3fdd1023 之上仍为 2 个提交（d93b865f、8f7534c1），最新提交内容哈希 `4e898a0ef41eb2057bf62703a530f4ee5e5819fe6491f48a6a3bcf174b44d244`。
+- 遗留问题：无（推送待验收员另行执行，见上）。

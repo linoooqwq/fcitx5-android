@@ -72,7 +72,7 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
     private var recognizeJob: Job? = null
     private var recognizeGen = 0L
 
-    private val idlePunctuations = listOf(",", "。", "？", "！", "、", "：", "；", "“", "”")
+    private val idlePunctuations = listOf("，", "。", "？", "！", "、", "：", "；", "“", "”")
 
     private val undoButton by lazy {
         ToolButton(context, R.drawable.ic_baseline_undo_24, theme).apply {
