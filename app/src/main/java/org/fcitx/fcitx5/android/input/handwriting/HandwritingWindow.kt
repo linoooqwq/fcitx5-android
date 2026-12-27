@@ -29,12 +29,12 @@ import org.fcitx.fcitx5.android.data.theme.Theme
 import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.AutoScaleTextView
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
-import org.fcitx.fcitx5.android.input.ScriptTypeface
 import org.fcitx.fcitx5.android.input.bar.ui.ToolButton
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
 import org.fcitx.fcitx5.android.input.dependency.theme
 import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener
 import org.fcitx.fcitx5.android.input.keyboard.KeyAction
+import org.fcitx.fcitx5.android.input.keyboard.KeyActionListener
 import org.fcitx.fcitx5.android.input.keyboard.KeyboardWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindow
 import org.fcitx.fcitx5.android.input.wm.InputWindowManager
@@ -153,8 +153,9 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
                     if (canvasView.hasStrokes) {
                         canvasView.undoLastStroke()
                     } else {
-                        commonKeyActionListener.onKeyAction(
-                            KeyAction.SymAction(KeySym(FcitxKeyMapping.FcitxKey_BackSpace))
+                        commonKeyActionListener.listener.onKeyAction(
+                            KeyAction.SymAction(KeySym(FcitxKeyMapping.FcitxKey_BackSpace)),
+                            KeyActionListener.Source.Keyboard
                         )
                     }
                 },
@@ -166,7 +167,10 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
                     accent = false,
                     sound = InputFeedbacks.SoundEffect.SpaceBar
                 ) {
-                    commonKeyActionListener.onKeyAction(KeyAction.CommitAction(" "))
+                    commonKeyActionListener.listener.onKeyAction(
+                        KeyAction.CommitAction(" "),
+                        KeyActionListener.Source.Keyboard
+                    )
                 },
                 LinearLayout.LayoutParams(matchParent, 0, 1f).apply { bottomMargin = dp(4) }
             )
@@ -176,8 +180,9 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
                     accent = true,
                     sound = InputFeedbacks.SoundEffect.Return
                 ) {
-                    commonKeyActionListener.onKeyAction(
-                        KeyAction.SymAction(KeySym(FcitxKeyMapping.FcitxKey_Return), KeyStates.Virtual)
+                    commonKeyActionListener.listener.onKeyAction(
+                        KeyAction.SymAction(KeySym(FcitxKeyMapping.FcitxKey_Return), KeyStates.Virtual),
+                        KeyActionListener.Source.Keyboard
                     )
                 },
                 LinearLayout.LayoutParams(matchParent, 0, 1f)
@@ -227,7 +232,6 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(txtColor)
-            ScriptTypeface.apply(this, label)
             background = if (keyRipple) {
                 RippleDrawable(ColorStateList.valueOf(theme.keyPressHighlightColor), normalBg, normalBg)
             } else {
@@ -282,7 +286,7 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
     private fun renderCandidates(chars: List<String>) {
         candidateContainer.removeAllViews()
         candidateScroll.scrollTo(0, 0)
-        val fontSizeSp = AppPrefs.getInstance().keyboard.candidateBarFontSize.getValue().coerceIn(18, 26).toFloat()
+        val fontSizeSp = AppPrefs.getInstance().candidates.fontSize.getValue().coerceIn(18, 26).toFloat()
         val radiusPx = context.dp(8f)
         chars.forEachIndexed { idx, ch ->
             val primary = idx == 0
@@ -306,7 +310,6 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp)
                 setTypeface(typeface, if (primary) Typeface.BOLD else Typeface.NORMAL)
                 setTextColor(if (primary) theme.accentKeyTextColor else theme.candidateTextColor)
-                ScriptTypeface.apply(this, ch)
                 background = if (keyRipple) {
                     RippleDrawable(ColorStateList.valueOf(theme.keyPressHighlightColor), bg, bg)
                 } else {
@@ -325,7 +328,10 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
                 setOnClickListener {
                     InputFeedbacks.hapticFeedback(it)
                     InputFeedbacks.soundEffect(InputFeedbacks.SoundEffect.Standard)
-                    commonKeyActionListener.onKeyAction(KeyAction.CommitAction(ch))
+                    commonKeyActionListener.listener.onKeyAction(
+                        KeyAction.CommitAction(ch),
+                        KeyActionListener.Source.Keyboard
+                    )
                     canvasView.clear()
                 }
             }
@@ -362,7 +368,6 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
                 setPadding(dp(10), dp(4), dp(10), dp(4))
                 setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18f)
                 setTextColor(theme.altKeyTextColor)
-                ScriptTypeface.apply(this, sym)
                 background = if (keyRipple) {
                     RippleDrawable(ColorStateList.valueOf(theme.keyPressHighlightColor), bg, bg)
                 } else {
@@ -371,7 +376,10 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
                 setOnClickListener {
                     InputFeedbacks.hapticFeedback(it)
                     InputFeedbacks.soundEffect(InputFeedbacks.SoundEffect.Standard)
-                    commonKeyActionListener.onKeyAction(KeyAction.CommitAction(sym))
+                    commonKeyActionListener.listener.onKeyAction(
+                        KeyAction.CommitAction(sym),
+                        KeyActionListener.Source.Keyboard
+                    )
                 }
             }
             candidateContainer.addView(
@@ -392,7 +400,6 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
                 setPadding(dp(10), 0, dp(10), 0)
                 setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
                 setTextColor(theme.altKeyTextColor)
-                ScriptTypeface.apply(this, msg)
             },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
