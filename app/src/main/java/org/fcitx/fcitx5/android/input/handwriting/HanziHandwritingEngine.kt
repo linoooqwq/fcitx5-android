@@ -934,6 +934,7 @@ class HanziHandwritingEngine private constructor(
         if (ownsScope) {
             scope.cancel()
         }
+        detachShared(this)
     }
 
     /** Must be called with [stateLock] held. Deep-copies the completed strokes. */
@@ -1069,5 +1070,50 @@ class HanziHandwritingEngine private constructor(
 
         /** Maximum number of candidates returned per recognition. */
         const val DEFAULT_CANDIDATE_LIMIT = 16
+
+        private val sharedLock = Any()
+
+        @Volatile
+        private var sharedEngine: HanziHandwritingEngine? = null
+
+        /** Returns the lazily-created shared instance, creating it thread-safely if absent. */
+        private fun sharedInstance(context: Context): HanziHandwritingEngine {
+            sharedEngine?.let { return it }
+            synchronized(sharedLock) {
+                sharedEngine?.let { return it }
+                return HanziHandwritingEngine(context.applicationContext).also { sharedEngine = it }
+            }
+        }
+
+        /** Drops the shared reference once that instance is released so it can be recreated. */
+        private fun detachShared(engine: HanziHandwritingEngine) {
+            synchronized(sharedLock) {
+                if (sharedEngine === engine) sharedEngine = null
+            }
+        }
+
+        /**
+         * Object-style facade: creates the shared instance if absent and loads the datasets.
+         * Returns whether the engine is ready for recognition.
+         */
+        fun ensureLoaded(context: Context): Boolean {
+            sharedInstance(context)
+            return HanziLookupCore.ensureLoaded(context.applicationContext)
+        }
+
+        /**
+         * Object-style facade: delegates to [HanziLookupCore.recognize]. Returns an empty list
+         * while the datasets are not loaded.
+         */
+        fun recognize(
+            rawStrokes: List<List<PointF>>,
+            canvasWidth: Float,
+            canvasHeight: Float,
+            limit: Int = 16
+        ): List<String> = HanziLookupCore.recognize(rawStrokes, canvasWidth, canvasHeight, limit)
+
+        /** Object-style facade: true once at least one dataset has been loaded. */
+        val isReady: Boolean
+            get() = HanziLookupCore.isReady
     }
 }
