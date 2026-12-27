@@ -48,4 +48,8 @@ class ButtonsBarUi(override val ctx: Context, private val theme: Theme) : Ui {
         contentDescription = ctx.getString(R.string.status_area)
     }
 
+    val handwritingButton = toolButton(R.drawable.ic_baseline_draw_24).apply {
+        contentDescription = ctx.getString(R.string.handwriting_panel_title)
+    }
+
 }
