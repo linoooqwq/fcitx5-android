@@ -140,6 +140,10 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
                     accent = false,
                     sound = InputFeedbacks.SoundEffect.Standard
                 ) {
+                    // Invalidate any in-flight recognition so it cannot refill
+                    // the candidate strip after the ink is gone.
+                    ++recognizeGen
+                    recognizeJob?.cancel()
                     canvasView.fadeOutAndClear()
                     renderIdlePunctuations()
                 },
@@ -333,6 +337,10 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
                         KeyAction.CommitAction(ch),
                         KeyActionListener.Source.Keyboard
                     )
+                    // Invalidate any in-flight recognition so it cannot refill
+                    // the candidate strip after the ink is gone.
+                    ++recognizeGen
+                    recognizeJob?.cancel()
                     canvasView.fadeOutAndClear()
                     renderIdlePunctuations()
                 }
@@ -382,6 +390,10 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
                         KeyAction.CommitAction(sym),
                         KeyActionListener.Source.Keyboard
                     )
+                    // Invalidate any in-flight recognition so it cannot refill
+                    // the candidate strip after the ink is gone.
+                    ++recognizeGen
+                    recognizeJob?.cancel()
                     canvasView.fadeOutAndClear()
                 }
             }

@@ -113,7 +113,9 @@ class HandwritingCanvasView(
                 mainHandler.postDelayed(this, fadeIntervalMillis())
             } else {
                 // Fade finished: drop the committed ink so the next character starts clean.
-                // Intentionally no emitSnapshot(): the candidate strip keeps the last result.
+                // Intentionally no emitSnapshot(): the window clears the candidate strip
+                // itself on submit/clear, and an empty snapshot would only re-trigger
+                // recognition on empty ink.
                 strokes.clear()
                 activeStroke = null
                 fadeClearPending = false
@@ -202,6 +204,10 @@ class HandwritingCanvasView(
                     commitActiveStroke(lastX, lastY)
                 }
                 if (strokes.size >= HanziHandwritingEngine.MAX_CHARACTER_STROKE_COUNT) {
+                    // REJECT is API 30+ (minSdk 23): silently ignored below API 30, and on
+                    // Android 12+ it follows the system haptic-feedback switch (no
+                    // FLAG_IGNORE_VIEW_SETTING is passed), so there may be no feedback at
+                    // all when the user has haptics off. No fallback Toast by design.
                     performHapticFeedback(HapticFeedbackConstants.REJECT)
                     activePointerId = null
                     return true
@@ -351,6 +357,14 @@ class HandwritingCanvasView(
      * Fades committed ink away before clearing it. Recognition receives snapshots through
      * [emitSnapshot]. Undo or clear cancels the pending fade and restores full ink opacity;
      * starting the next character discards the old ink immediately.
+     *
+     * Edge case (known, narrow): a stroke already in progress ([activeStroke] /
+     * [activePointerId]) is not cancelled here. If that finger lifts while the fade is
+     * running, the stroke commits into the fading ink and emits a snapshot; the final
+     * fade step then clears it without emitting a snapshot, so the candidate strip may
+     * briefly show candidates for ink that has already vanished. A second finger is
+     * ignored while the first is down, so this needs a tap on a chip from another
+     * finger mid-stroke.
      */
     fun fadeOutAndClear() {
         cancelFade()
