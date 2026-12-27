@@ -321,4 +321,15 @@
     <string name="keyboard_height_percent_base">键盘高度百分比</string>
     <string name="display_metrics">显示指标 (Resources.getDisplayMetrics)</string>
     <string name="real_size">真实尺寸 (Display.getRealSize)</string>
+<string name="handwriting_panel_title">手写输入</string>
+<string name="handwriting_canvas_hint">在此手写单字（支持手指与手写笔）</string>
+<string name="handwriting_undo_stroke">撤销一笔</string>
+<string name="handwriting_back_keyboard">返回键盘</string>
+<string name="handwriting_clear">清空</string>
+<string name="handwriting_backspace">退格</string>
+<string name="handwriting_space">空格</string>
+<string name="handwriting_enter">回车</string>
+<string name="handwriting_loading">正在加载离线手写字库…</string>
+<string name="handwriting_load_failed">手写字库加载失败</string>
+<string name="handwriting_no_match">未识别到匹配汉字，请重试</string>
 </resources>
