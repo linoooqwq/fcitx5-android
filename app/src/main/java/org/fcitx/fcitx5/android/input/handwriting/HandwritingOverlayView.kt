@@ -10,6 +10,8 @@ import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.MotionEvent
@@ -25,6 +27,7 @@ class HandwritingOverlayView @JvmOverloads constructor(
 ) : View(context, attrs, defStyleAttr) {
 
     private val painter = OverlayPainter(initialStrokeWidthDp = strokeWidthDp, initialInkColor = inkColor)
+    private var activePointerId: Int? = null
 
     init {
         visibility = GONE
@@ -51,7 +54,6 @@ class HandwritingOverlayView @JvmOverloads constructor(
     }
 
     override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
         painter.draw(canvas)
     }
 
@@ -60,35 +62,81 @@ class HandwritingOverlayView @JvmOverloads constructor(
         val bounds = painter.bounds
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (!bounds.contains(event.x, event.y)) return false
+                if (!bounds.contains(event.x, event.y)) {
+                    activePointerId = null
+                    return false
+                }
                 parent?.requestDisallowInterceptTouchEvent(true)
+                activePointerId = event.getPointerId(0)
                 painter.addMotionPoint(event.x, event.y, timestamp, isStrokeStart = true)
                 return true
             }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (activePointerId != null && painter.isDrawing) return true
+            }
             MotionEvent.ACTION_MOVE -> {
-                if (painter.isDrawing) {
+                if (activePointerId != null && painter.isDrawing) {
+                    val pointerIndex = event.findPointerIndex(activePointerId!!)
+                    if (pointerIndex < 0) return true
                     painter.addMotionPoint(
-                        event.x.coerceIn(bounds.left, bounds.right),
-                        event.y.coerceIn(bounds.top, bounds.bottom),
+                        event.getX(pointerIndex).coerceIn(bounds.left, bounds.right),
+                        event.getY(pointerIndex).coerceIn(bounds.top, bounds.bottom),
                         timestamp
                     )
                     return true
                 }
             }
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (activePointerId != null && painter.isDrawing) {
+                    if (event.getPointerId(event.actionIndex) != activePointerId) return true
+                    val pointerIndex = event.findPointerIndex(activePointerId!!)
+                    if (pointerIndex >= 0) {
+                        painter.addMotionPoint(
+                            event.getX(pointerIndex).coerceIn(bounds.left, bounds.right),
+                            event.getY(pointerIndex).coerceIn(bounds.top, bounds.bottom),
+                            timestamp,
+                            isStrokeEnd = true
+                        )
+                    }
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    activePointerId = null
+                    return true
+                }
+            }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (painter.isDrawing) {
+                if (activePointerId != null && painter.isDrawing) {
+                    val pointerIndex = event.findPointerIndex(activePointerId!!)
+                    if (pointerIndex >= 0 && event.actionMasked == MotionEvent.ACTION_UP) {
+                        painter.addMotionPoint(
+                            event.getX(pointerIndex).coerceIn(bounds.left, bounds.right),
+                            event.getY(pointerIndex).coerceIn(bounds.top, bounds.bottom),
+                            timestamp,
+                            isStrokeEnd = true
+                        )
+                    } else {
+                        painter.clearActiveStroke()
+                    }
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    activePointerId = null
+                    return true
+                }
+                if (event.actionMasked == MotionEvent.ACTION_CANCEL && !painter.isDrawing) {
+                    activePointerId = null
                     painter.addMotionPoint(
                         event.x.coerceIn(bounds.left, bounds.right),
                         event.y.coerceIn(bounds.top, bounds.bottom),
-                        timestamp,
-                        isStrokeEnd = true
+                        timestamp
                     )
-                    parent?.requestDisallowInterceptTouchEvent(false)
-                    return true
                 }
             }
         }
         return super.onTouchEvent(event)
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        painter.onDetached()
+        activePointerId = null
     }
 
     private inner class OverlayPainter(
@@ -117,6 +165,7 @@ class HandwritingOverlayView @JvmOverloads constructor(
 
         private var offscreenBitmap: Bitmap? = null
         private var offscreenCanvas: Canvas? = null
+        private val mainHandler = Handler(Looper.getMainLooper())
         private var lastRawPoint: TouchPoint? = null
         private var lastSmoothedPoint: TouchPoint? = null
         private var hasSmoothedSegment = false
@@ -133,7 +182,7 @@ class HandwritingOverlayView @JvmOverloads constructor(
                 eraseOneFadeStep()
                 remainingFadeSteps--
                 if (remainingFadeSteps > 0) {
-                    handler?.postDelayed(this, fadeIntervalMillis())
+                    mainHandler.postDelayed(this, fadeIntervalMillis())
                 }
             }
         }
@@ -164,15 +213,14 @@ class HandwritingOverlayView @JvmOverloads constructor(
             pointBuffer.addLast(point)
             lastRawPoint = point
             flushBufferedPoints(beforeTimestampMillis = timestampMillis - POINT_BUFFER_DELAY_MILLIS)
-            handler?.removeCallbacks(flushBufferedPointsRunnable)
-            handler?.postDelayed(flushBufferedPointsRunnable, POINT_BUFFER_DELAY_MILLIS)
+            mainHandler.removeCallbacks(flushBufferedPointsRunnable)
+            mainHandler.postDelayed(flushBufferedPointsRunnable, POINT_BUFFER_DELAY_MILLIS)
 
             if (isStrokeEnd) finishStroke()
         }
 
         override fun draw(canvas: Canvas) {
-            ensureOffscreenBitmap()
-            offscreenBitmap?.let { bitmap ->
+            activeOffscreenBitmap()?.let { bitmap ->
                 canvas.drawBitmap(bitmap, 0f, 0f, null)
             }
             canvas.drawPath(activePath, inkPaint)
@@ -181,7 +229,7 @@ class HandwritingOverlayView @JvmOverloads constructor(
         override fun clear() {
             cancelPendingWork()
             resetActiveStroke()
-            offscreenBitmap?.eraseColor(Color.TRANSPARENT)
+            activeOffscreenBitmap()?.eraseColor(Color.TRANSPARENT)
             invalidate()
         }
 
@@ -190,7 +238,7 @@ class HandwritingOverlayView @JvmOverloads constructor(
             resetActiveStroke()
             ensureOffscreenBitmap()
             remainingFadeSteps = FADE_STEP_COUNT
-            handler?.postDelayed(fadeStepRunnable, fadeIntervalMillis())
+            mainHandler.postDelayed(fadeStepRunnable, fadeIntervalMillis())
         }
 
         override fun setBounds(left: Float, top: Float, right: Float, bottom: Float) {
@@ -214,7 +262,15 @@ class HandwritingOverlayView @JvmOverloads constructor(
             if (!hasCustomBounds) {
                 _bounds.set(0f, 0f, width.toFloat(), height.toFloat())
             }
+            val wasFading = remainingFadeSteps > 0
+            if (wasFading) {
+                cancelPendingWork()
+            }
             recreateOffscreenBitmap(width, height)
+            if (wasFading) {
+                remainingFadeSteps = FADE_STEP_COUNT
+                mainHandler.postDelayed(fadeStepRunnable, fadeIntervalMillis())
+            }
         }
 
         private fun startStroke(point: TouchPoint) {
@@ -227,7 +283,7 @@ class HandwritingOverlayView @JvmOverloads constructor(
         }
 
         private fun finishStroke() {
-            handler?.removeCallbacks(flushBufferedPointsRunnable)
+            mainHandler.removeCallbacks(flushBufferedPointsRunnable)
             flushBufferedPoints(beforeTimestampMillis = Long.MAX_VALUE)
             val finalPoint = lastRawPoint
             if (finalPoint != null && lastSmoothedPoint != null && !hasSmoothedSegment) {
@@ -316,38 +372,64 @@ class HandwritingOverlayView @JvmOverloads constructor(
             hasSmoothedSegment = false
         }
 
+        fun clearActiveStroke() {
+            mainHandler.removeCallbacks(flushBufferedPointsRunnable)
+            resetActiveStroke()
+        }
+
+        fun onDetached() {
+            cancelPendingWork()
+            resetActiveStroke()
+            activeOffscreenBitmap()?.recycle()
+            offscreenBitmap = null
+            offscreenCanvas = null
+        }
+
         private fun cancelPendingWork() {
-            handler?.removeCallbacks(flushBufferedPointsRunnable)
-            handler?.removeCallbacks(fadeStepRunnable)
+            mainHandler.removeCallbacks(flushBufferedPointsRunnable)
+            mainHandler.removeCallbacks(fadeStepRunnable)
             remainingFadeSteps = 0
         }
 
         private fun ensureOffscreenBitmap() {
-            if (offscreenBitmap == null && width > 0 && height > 0) {
+            if ((offscreenBitmap == null || offscreenBitmap?.isRecycled == true) &&
+                width > 0 &&
+                height > 0
+            ) {
                 recreateOffscreenBitmap(width, height)
             }
         }
 
+        private fun activeOffscreenBitmap(): Bitmap? {
+            return offscreenBitmap?.takeIf { !it.isRecycled }
+        }
+
         private fun ensureOffscreenBitmapCanvas(): Canvas? {
             ensureOffscreenBitmap()
-            return offscreenCanvas
+            val bitmap = activeOffscreenBitmap() ?: return null
+            return offscreenCanvas?.takeIf { bitmap === offscreenBitmap }
         }
 
         private fun recreateOffscreenBitmap(width: Int, height: Int) {
             val oldBitmap = offscreenBitmap
+            if (oldBitmap != null && !oldBitmap.isRecycled &&
+                oldBitmap.width == width && oldBitmap.height == height
+            ) {
+                return
+            }
             val newBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             val newCanvas = Canvas(newBitmap)
             if (oldBitmap != null && !oldBitmap.isRecycled) {
                 newCanvas.drawBitmap(oldBitmap, 0f, 0f, null)
-                oldBitmap.recycle()
             }
             offscreenBitmap = newBitmap
             offscreenCanvas = newCanvas
+            oldBitmap?.takeIf { it !== newBitmap && !it.isRecycled }?.recycle()
         }
 
         private fun eraseOneFadeStep() {
             val bitmapCanvas = ensureOffscreenBitmapCanvas() ?: return
-            val bitmap = offscreenBitmap ?: return
+            val bitmap = activeOffscreenBitmap() ?: return
             bitmapCanvas.drawRect(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat(), fadePaint)
             invalidate()
         }
