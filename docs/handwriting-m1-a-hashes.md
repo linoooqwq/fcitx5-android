@@ -10,7 +10,7 @@
 
 ## 逐文件哈希
 
-### 原样复制（8 个，落盘后复算，与源一致）
+### 原样复制（7 个，落盘后复算，与源一致）
 
 | 文件 | SHA-256 |
 | --- | --- |
@@ -52,7 +52,7 @@ handwriting_enter、handwriting_loading、handwriting_load_failed、handwriting_
 ## 提交与推送结果
 
 - 提交：`d93b865f6e128a3cc4614974675f0fa5462eec21`（m1-a port handwriting files strings and draw icon Step 2 M1-A），共 12 个文件。
-- 推送：本次 DSH 会话内未执行（会话无可用凭据），未尝试推送；`git push origin m1-a-port` 待验收员另行推送（尚未成功）。
+- 推送：成功。DSH 会话内因无可用凭据未执行推送；验收员经 SSH 会话执行普通推送（非强推），`57fbac44` 已推至 `origin/m1-a-port`。
 - 本地分支 `m1-a-port` 在基线 `3fdd1023` 之上共 2 个提交（本次返修 amend 并入最新提交，未新增第三个提交）。
 
 ## 第一轮返修（标点码位）
@@ -63,11 +63,11 @@ handwriting_enter、handwriting_loading、handwriting_load_failed、handwriting_
 
 ## 遗留问题
 
-- 推送待验收员另行执行（本会话无凭据，见上）。除此之外无遗留问题。
+- 无。
 
 ## 第一轮返修结果汇总（2026-12-27）
 
 - 9 项标点码位核对：U+FF0C、U+3002、U+FF1F、U+FF01、U+3001、U+FF1A、U+FF1B、U+201C、U+201D（与要求一致）。
 - HandwritingWindow.kt 新 SHA-256：`dc028d8c925edd2da86ebf2d3698adf374adaa1f0b6e380387426120594aacd3`。
-- amend 后最新提交：`8f7534c1afc9b9002929d1b566d9b96bb3b09112`；3fdd1023 之上仍为 2 个提交（d93b865f、8f7534c1），最新提交内容哈希 `4e898a0ef41eb2057bf62703a530f4ee5e5819fe6491f48a6a3bcf174b44d244`。
-- 遗留问题：无（推送待验收员另行执行，见上）。
+- amend 后最新提交：`57fbac44c5571d42a0e78278a6960fe1b85639f5`；3fdd1023 之上仍为 2 个提交（d93b865f、57fbac44）。
+- 遗留问题：无（推送已完成，见上）。
