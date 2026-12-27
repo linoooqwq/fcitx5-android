@@ -121,14 +121,6 @@ class HandwritingOverlayView @JvmOverloads constructor(
                     activePointerId = null
                     return true
                 }
-                if (event.actionMasked == MotionEvent.ACTION_CANCEL && !painter.isDrawing) {
-                    activePointerId = null
-                    painter.addMotionPoint(
-                        event.x.coerceIn(bounds.left, bounds.right),
-                        event.y.coerceIn(bounds.top, bounds.bottom),
-                        timestamp
-                    )
-                }
             }
         }
         return super.onTouchEvent(event)
