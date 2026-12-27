@@ -3,12 +3,15 @@ package org.fcitx.fcitx5.android.input.handwriting
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
 import org.fcitx.fcitx5.android.R
@@ -19,7 +22,8 @@ import kotlin.math.hypot
 
 /**
  * Smooth quadratic-Bezier handwriting canvas with subtle Mi-zi-ge guide lines,
- * finger + active stylus (S-Pen) pressure tuning, undo-last-stroke and instant stroke callbacks.
+ * finger + active stylus (S-Pen) pressure tuning, undo-last-stroke, instant stroke callbacks,
+ * single-active-pointer multi-touch isolation, and post-commit ink fade-out.
  */
 @SuppressLint("ViewConstructor")
 class HandwritingCanvasView(
@@ -37,6 +41,7 @@ class HandwritingCanvasView(
 
     private val strokes = ArrayList<VisualStroke>()
     private var activeStroke: VisualStroke? = null
+    private var activePointerId: Int? = null
     private var lastX = 0f
     private var lastY = 0f
 
@@ -45,6 +50,10 @@ class HandwritingCanvasView(
     private val baseStrokeWidthPx = dp(4.5f)
     private val minMoveDistPx = dp(1.5f)
     private val hintText = context.getString(R.string.handwriting_canvas_hint)
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var remainingFadeSteps = 0
+    private var inkFade = 1f
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -77,29 +86,60 @@ class HandwritingCanvasView(
         textAlign = Paint.Align.CENTER
     }
 
+    private val inkColor = theme.keyTextColor
+
     private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        color = theme.keyTextColor
+        color = inkColor
         strokeWidth = baseStrokeWidthPx
+    }
+
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = inkColor
+    }
+
+    private val fadeStepRunnable = object : Runnable {
+        override fun run() {
+            if (remainingFadeSteps <= 0) return
+            inkFade *= 1f - FADE_STEP_ALPHA / 255f
+            applyInkAlpha()
+            remainingFadeSteps--
+            if (remainingFadeSteps > 0) {
+                mainHandler.postDelayed(this, fadeIntervalMillis())
+            } else {
+                // Fade finished: drop the committed ink so the next character starts clean.
+                // Intentionally no emitSnapshot(): the candidate strip keeps the last result.
+                strokes.clear()
+                activeStroke = null
+                inkFade = 1f
+                applyInkAlpha()
+            }
+            invalidate()
+        }
     }
 
     val hasStrokes: Boolean
         get() = strokes.isNotEmpty()
 
     fun undoLastStroke() {
+        cancelFade()
         if (strokes.isEmpty()) return
         strokes.removeAt(strokes.lastIndex)
         activeStroke = null
+        activePointerId = null
         invalidate()
         emitSnapshot()
     }
 
     fun clear() {
+        cancelFade()
         if (strokes.isEmpty() && activeStroke == null) return
         strokes.clear()
         activeStroke = null
+        activePointerId = null
         invalidate()
         emitSnapshot()
     }
@@ -141,7 +181,9 @@ class HandwritingCanvasView(
         for (st in strokes) {
             inkPaint.strokeWidth = st.baseWidthPx
             if (st.points.size == 1) {
-                canvas.drawPoint(st.points[0].x, st.points[0].y, inkPaint)
+                // A tap (no movement past the noise filter) is still a visible, committed dot.
+                val p = st.points[0]
+                canvas.drawCircle(p.x, p.y, st.baseWidthPx * 0.5f, dotPaint)
             } else {
                 canvas.drawPath(st.path, inkPaint)
             }
@@ -150,54 +192,186 @@ class HandwritingCanvasView(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        val x = event.x.coerceIn(boardRect.left, boardRect.right)
-        val y = event.y.coerceIn(boardRect.top, boardRect.bottom)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                parent?.requestDisallowInterceptTouchEvent(true)
-                val isStylus = event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS
-                val pressureFactor = if (isStylus && event.pressure > 0.05f) {
-                    (0.75f + event.pressure * 0.55f).coerceIn(0.75f, 1.35f)
-                } else {
-                    1.0f
+                // A new primary pointer arrived while a stroke was still open: commit it first.
+                if (activeStroke != null) {
+                    commitActiveStroke(lastX, lastY)
                 }
-                val path = Path().apply { moveTo(x, y) }
-                val pts = mutableListOf(PointF(x, y))
-                val st = VisualStroke(pts, path, baseStrokeWidthPx * pressureFactor)
-                strokes.add(st)
-                activeStroke = st
-                lastX = x
-                lastY = y
-                invalidate()
+                cancelFade()
+                if (strokes.size >= HanziHandwritingEngine.MAX_CHARACTER_STROKE_COUNT) {
+                    activePointerId = null
+                    return true
+                }
+                parent?.requestDisallowInterceptTouchEvent(true)
+                activePointerId = event.getPointerId(0)
+                startStroke(
+                    clampX(event.x),
+                    clampY(event.y),
+                    isStylus = event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS,
+                    pressure = event.pressure
+                )
                 return true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                // Additional fingers are ignored while the active pointer owns the stroke.
+                if (activePointerId != null && activeStroke != null) return true
             }
             MotionEvent.ACTION_MOVE -> {
-                val st = activeStroke ?: return true
-                // Process historical high-refresh stylus/touch samples for crisp curves
-                val historySize = event.historySize
-                for (h in 0 until historySize) {
-                    val hx = event.getHistoricalX(h).coerceIn(boardRect.left, boardRect.right)
-                    val hy = event.getHistoricalY(h).coerceIn(boardRect.top, boardRect.bottom)
-                    appendPoint(st, hx, hy)
+                if (activePointerId != null && activeStroke != null) {
+                    val pointerIndex = event.findPointerIndex(activePointerId!!)
+                    if (pointerIndex < 0) return true
+                    val st = activeStroke ?: return true
+                    // Process historical high-refresh stylus/touch samples for crisp curves
+                    for (h in 0 until event.historySize) {
+                        appendPoint(
+                            st,
+                            clampX(event.getHistoricalX(pointerIndex, h)),
+                            clampY(event.getHistoricalY(pointerIndex, h))
+                        )
+                    }
+                    appendPoint(
+                        st,
+                        clampX(event.getX(pointerIndex)),
+                        clampY(event.getY(pointerIndex))
+                    )
+                    invalidate()
+                    return true
                 }
-                appendPoint(st, x, y)
-                invalidate()
-                return true
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                val st = activeStroke
-                if (st != null) {
-                    appendPoint(st, x, y)
-                    st.path.lineTo(x, y)
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (activePointerId != null && activeStroke != null) {
+                    // Only the active pointer ends the stroke; other fingers lifting are ignored.
+                    if (event.getPointerId(event.actionIndex) != activePointerId) return true
+                    val pointerIndex = event.findPointerIndex(activePointerId!!)
+                    if (pointerIndex >= 0) {
+                        commitActiveStroke(
+                            clampX(event.getX(pointerIndex)),
+                            clampY(event.getY(pointerIndex))
+                        )
+                    } else {
+                        discardActiveStroke()
+                    }
+                    return true
                 }
-                activeStroke = null
-                invalidate()
-                emitSnapshot()
-                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (activePointerId != null && activeStroke != null) {
+                    val pointerIndex = event.findPointerIndex(activePointerId!!)
+                    if (pointerIndex >= 0) {
+                        commitActiveStroke(
+                            clampX(event.getX(pointerIndex)),
+                            clampY(event.getY(pointerIndex))
+                        )
+                    } else {
+                        discardActiveStroke()
+                    }
+                    return true
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                if (activePointerId != null || activeStroke != null) {
+                    discardActiveStroke()
+                    return true
+                }
             }
         }
         return super.onTouchEvent(event)
     }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        mainHandler.removeCallbacks(fadeStepRunnable)
+        remainingFadeSteps = 0
+        activePointerId = null
+    }
+
+    private fun startStroke(x: Float, y: Float, isStylus: Boolean, pressure: Float) {
+        val pressureFactor = if (isStylus && pressure > 0.05f) {
+            (0.75f + pressure * 0.55f).coerceIn(0.75f, 1.35f)
+        } else {
+            1.0f
+        }
+        val path = Path().apply { moveTo(x, y) }
+        val pts = mutableListOf(PointF(x, y))
+        val st = VisualStroke(pts, path, baseStrokeWidthPx * pressureFactor)
+        strokes.add(st)
+        activeStroke = st
+        lastX = x
+        lastY = y
+        invalidate()
+    }
+
+    /**
+     * Finalizes the in-progress stroke at (x, y). A tap (no movement past the noise filter)
+     * stays a single-point stroke and is drawn as a dot; any longer stroke extends its smoothed
+     * path to the finger-up position. The snapshot is emitted before the fade starts so the
+     * recogniser always receives the full stroke list.
+     */
+    private fun commitActiveStroke(x: Float, y: Float) {
+        val st = activeStroke ?: return
+        appendPoint(st, x, y)
+        if (st.points.size > 1) {
+            // Reach the exact finger-up position after the last quadratic midpoint.
+            st.path.lineTo(x, y)
+        }
+        activeStroke = null
+        activePointerId = null
+        parent?.requestDisallowInterceptTouchEvent(false)
+        invalidate()
+        emitSnapshot()
+        fadeOut()
+    }
+
+    private fun discardActiveStroke() {
+        val st = activeStroke
+        if (st != null && strokes.lastOrNull() === st) {
+            strokes.removeAt(strokes.lastIndex)
+        }
+        activeStroke = null
+        activePointerId = null
+        parent?.requestDisallowInterceptTouchEvent(false)
+        invalidate()
+    }
+
+    /**
+     * Fades the committed ink away after a stroke commits. Recognition has already received
+     * its snapshot from [emitSnapshot] before this runs. Starting a new stroke, undo or clear
+     * cancels the pending fade and restores full ink opacity.
+     */
+    private fun fadeOut() {
+        cancelFade()
+        if (strokes.isEmpty()) return
+        remainingFadeSteps = FADE_STEP_COUNT
+        mainHandler.postDelayed(fadeStepRunnable, fadeIntervalMillis())
+    }
+
+    private fun cancelFade() {
+        mainHandler.removeCallbacks(fadeStepRunnable)
+        if (remainingFadeSteps == 0) return
+        remainingFadeSteps = 0
+        inkFade = 1f
+        applyInkAlpha()
+        invalidate()
+    }
+
+    private fun applyInkAlpha() {
+        val color = inkColor.alpha(inkFade)
+        inkPaint.color = color
+        dotPaint.color = color
+    }
+
+    private fun fadeIntervalMillis(): Long {
+        return if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            LANDSCAPE_FADE_INTERVAL_MILLIS
+        } else {
+            PORTRAIT_FADE_INTERVAL_MILLIS
+        }
+    }
+
+    private fun clampX(x: Float): Float = x.coerceIn(boardRect.left, boardRect.right)
+
+    private fun clampY(y: Float): Float = y.coerceIn(boardRect.top, boardRect.bottom)
 
     private fun appendPoint(st: VisualStroke, x: Float, y: Float) {
         if (hypot((x - lastX).toDouble(), (y - lastY).toDouble()) < minMoveDistPx) return
@@ -207,5 +381,12 @@ class HandwritingCanvasView(
         st.points.add(PointF(x, y))
         lastX = x
         lastY = y
+    }
+
+    companion object {
+        private const val FADE_STEP_COUNT = 5
+        private const val FADE_STEP_ALPHA = 48
+        private const val PORTRAIT_FADE_INTERVAL_MILLIS = 200L
+        private const val LANDSCAPE_FADE_INTERVAL_MILLIS = 400L
     }
 }
