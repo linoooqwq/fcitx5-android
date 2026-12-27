@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
@@ -348,7 +349,8 @@ class HandwritingOverlayView @JvmOverloads constructor(
             }
             strokeDirtyRect.set(activeStrokeBounds)
             strokeDirtyRect.inset(-dirtyRectPadding(), -dirtyRectPadding())
-            invalidate(strokeDirtyRect)
+            val dirtyRect = Rect().apply { strokeDirtyRect.roundOut(this) }
+            invalidate(dirtyRect)
         }
 
         private fun expandStrokeBounds(x: Float, y: Float) {
@@ -358,7 +360,8 @@ class HandwritingOverlayView @JvmOverloads constructor(
         private fun invalidateStroke() {
             strokeDirtyRect.set(activeStrokeBounds)
             strokeDirtyRect.inset(-dirtyRectPadding(), -dirtyRectPadding())
-            invalidate(strokeDirtyRect)
+            val dirtyRect = Rect().apply { strokeDirtyRect.roundOut(this) }
+            invalidate(dirtyRect)
         }
 
         private fun dirtyRectPadding(): Float = inkPaint.strokeWidth / 2f + DIRTY_RECT_PADDING
