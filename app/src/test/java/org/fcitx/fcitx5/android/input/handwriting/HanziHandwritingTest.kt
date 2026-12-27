@@ -78,12 +78,12 @@ class HanziHandwritingTest {
 
     @Test
     fun recognizesZhong() {
-        // 中: 竖 (through), 横折, 横, 竖 (dataset: 4 strokes, 5-6 sub-strokes)
+        // 中: 左竖, 横折, 横, 贯穿竖最后 (standard stroke order; dataset: 4 strokes, 5-6 sub-strokes)
         val result = recognize(
-            line(100f, 55f, 100f, 155f),
+            line(55f, 70f, 55f, 120f),
             turn(55f, 70f, 145f, 70f, 145f, 120f),
             line(55f, 120f, 145f, 120f),
-            line(55f, 70f, 55f, 120f)
+            line(100f, 55f, 100f, 155f)
         )
         Assert.assertEquals("Candidates: $result", "中", result.firstOrNull())
     }
