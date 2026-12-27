@@ -48,8 +48,8 @@ class HanziHandwritingTest {
     @Test
     fun recognizesTen() {
         val result = recognize(
-            (0..20).map { (60f + it * 4f) to 50f },
-            (0..20).map { 100f to (60f + it * 5f) }
+            (0..20).map { (50f + it * 5f) to 90f },
+            (0..20).map { 100f to (45f + it * 6f) }
         )
         Assert.assertEquals("Candidates: $result", "十", result.firstOrNull())
     }
@@ -58,9 +58,9 @@ class HanziHandwritingTest {
     fun recognizesKou() {
         // 口: 竖, 横折, 横 (dataset: 3 strokes, 4 sub-strokes)
         val result = recognize(
-            line(60f, 60f, 60f, 160f),
-            turn(60f, 60f, 140f, 60f, 140f, 160f),
-            line(60f, 160f, 140f, 160f)
+            line(55f, 70f, 55f, 150f),
+            turn(55f, 70f, 145f, 70f, 145f, 150f),
+            line(55f, 150f, 145f, 150f)
         )
         Assert.assertEquals("Candidates: $result", "口", result.firstOrNull())
     }
@@ -80,10 +80,10 @@ class HanziHandwritingTest {
     fun recognizesZhong() {
         // 中: 竖 (through), 横折, 横, 竖 (dataset: 4 strokes, 5-6 sub-strokes)
         val result = recognize(
-            line(100f, 40f, 100f, 170f),
-            turn(60f, 60f, 140f, 60f, 140f, 150f),
-            line(60f, 150f, 140f, 150f),
-            line(60f, 60f, 60f, 150f)
+            line(100f, 55f, 100f, 155f),
+            turn(55f, 70f, 145f, 70f, 145f, 120f),
+            line(55f, 120f, 145f, 120f),
+            line(55f, 70f, 55f, 120f)
         )
         Assert.assertEquals("Candidates: $result", "中", result.firstOrNull())
     }
