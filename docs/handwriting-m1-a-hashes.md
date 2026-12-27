@@ -51,40 +51,24 @@ handwriting_enter、handwriting_loading、handwriting_load_failed、handwriting_
 
 ## 提交与推送结果
 
-以下以本地 git log 与 git ls-remote 的实际结果为准。
+以下以本地 `git log` 的实际结果为准。
 
-基线 3fdd1023 到本次返修 HEAD 的全部提交：
+基线 `3fdd1023` 到本次返修的全部提交：
 
-## 第一轮返修（标点码位）
-
-- 已将 `HandwritingWindow.kt` 的 `idlePunctuations` 第一项由半角英文逗号 U+002C 改为全角逗号 U+FF0C，其余 8 项及文件其他位置未动。
-- 9 项码位核对：U+FF0C、U+3002、U+FF1F、U+FF01、U+3001、U+FF1A、U+FF1B、U+201C、U+201D。
-- 新 SHA-256：`dc028d8c925edd2da86ebf2d3698adf374adaa1f0b6e380387426120594aacd3`。
-
-## 遗留问题
-
-- 无。
-
-## 第一轮返修结果汇总（2026-12-27）
-
-- 9 项标点码位核对：U+FF0C、U+3002、U+FF1F、U+FF01、U+3001、U+FF1A、U+FF1B、U+201C、U+201D（与要求一致）。
-- HandwritingWindow.kt 新 SHA-256：`dc028d8c925edd2da86ebf2d3698adf374adaa1f0b6e380387426120594aacd3`。
-- amend 后最新提交：`57fbac44c5571d42a0e78278a6960fe1b85639f5`；3fdd1023 之上仍为 2 个提交（d93b865f、57fbac44）。
-- 遗留问题：无（推送已完成，见上）。
-
-1. d93b865f6e128a3cc4614974675f0fa5462eec21 — m1-a port handwriting files strings and draw icon Step 2 M1-A（共 12 个文件）
-2. 57fbac44c5571d42a0e78278a6960fe1b85639f5 — m1-a port handwriting files strings and draw icon Step 2 M1-A: record push status（第一轮返修 amend 后的提交，修改 HandwritingWindow.kt 与台账）
-3. 481706cd5eb46da47cc7b0da22512a8831b4d4ce — m1-a: correct hash record final HEAD and push status（仅修改台账）
-4. 4be838bfb5e2324f038abf1f539fe86dc6228caa — m1-a: correct P1-3 hash ledger drift, add single source verification（本次返修新提交，仅修改台账）
+1. `d93b865f6e128a3cc4614974675f0fa5462eec21` — m1-a port handwriting files strings and draw icon Step 2 M1-A（共 12 个文件）
+2. `57fbac44c5571d42a0e78278a6960fe1b85639f5` — m1-a port handwriting files strings and draw icon Step 2 M1-A: record push status（第一轮返修 amend 后的提交，修改 `HandwritingWindow.kt` 与台账）
+3. `481706cd5eb46da47cc7b0da22512a8831b4d4ce` — m1-a: correct hash record final HEAD and push status（仅修改台账）
+4. `dd73e985e0591a8714af15efebb9e4eb23ea0707` — m1-a: correct P1-3 hash ledger drift, add single source verification（本次返修提交，仅修改台账）
+5. 文字订正提交（提交信息 `m1-a: remove self-referential HEAD claim from P1-3 ledger`，仅修改台账；本表不列其哈希——提交自身的哈希在提交前无法得知，写下即过时，以提交信息为准见 `git log`）
 
 核对口径：
 
-- 本次返修前的 HEAD：481706cd5eb46da47cc7b0da22512a8831b4d4ce（git checkout m1-a-port 后核对一致）。
-- 本次返修前的 origin/m1-a-port：本地远端跟踪引用 refs/remotes/origin/m1-a-port 指向 481706cd5eb46da47cc7b0da22512a8831b4d4ce（git ls-remote 因 schannel SEC_E_NO_CREDENTIALS 无法联网核实）。
-- 当前 HEAD：4be838bfb5e2324f038abf1f539fe86dc6228caa；该新提交尚未推送到 origin。
-- 8f7534c1afc9b9002929d1b566d9b96bb3b09112 仅存在于本地 reflog 中（曾被 amend 的中间值），不在当前 m1-a-port 或任何分支的提交历史中。
-- 本次返修只修改 docs/handwriting-m1-a-hashes.md，作为 481706cd 之上的新提交；未 amend、未强推。
-
+- 本次返修前的 HEAD：`481706cd5eb46da47cc7b0da22512a8831b4d4ce`（`git checkout m1-a-port` 后核对一致）。
+- 本次返修前的 `origin/m1-a-port`：`481706cd5eb46da47cc7b0da22512a8831b4d4ce`（验收员经 SSH 会话 fetch 核实）。
+- 推送状态（截至 2026-12-27 13:00 +08:00）：`origin/m1-a-port` 指向 `481706cd`；返修提交 `dd73e985` 及文字订正提交尚未推送；推送由验收员经 SSH 会话执行普通推送（非强推）。
+- `8f7534c1afc9b9002929d1b566d9b96bb3b09112` 仅存在于本地 reflog 中（曾被 amend 的中间值），不在当前 `m1-a-port` 或任何分支的提交历史中。
+- 本次返修只修改 `docs/handwriting-m1-a-hashes.md`，作为 `481706cd` 之上的新提交；已推送的 `481706cd` 未被改写。返修过程在本地经过多次 amend 与一次 reset（均在未推送的提交上），最终以新提交收尾，未强推。
+- 自指说明：本文件不记录其所在提交自身的哈希，也不写“当前 HEAD 是某哈希”——提交自身的哈希在提交前无法得知，写下即过时；当前 HEAD 以 `git log` 最新提交为准。
 
 ## 第一轮返修（标点码位）
 
