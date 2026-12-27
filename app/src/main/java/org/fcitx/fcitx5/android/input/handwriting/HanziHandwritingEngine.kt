@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -77,6 +78,18 @@ internal object HanziLookupCore {
         val character: String,
         val score: Double
     )
+
+    /**
+     * Per-recognition scratch buffers. Allocated once per [recognizeRaw]/[recognize] call and
+     * reused sequentially across both dataset matches, never shared between concurrent calls.
+     */
+    private class MatchScratch {
+        val matrix = DoubleArray((MAX_CHARACTER_SUB_STROKE_COUNT + 1) * (MAX_CHARACTER_SUB_STROKE_COUNT + 1))
+        val bestByChar = HashMap<String, Double>(64)
+    }
+
+    /** Scaled stroke points stored as interleaved `x, y` doubles to avoid boxing. */
+    private class ScaledStroke(val coords: DoubleArray, val count: Int)
 
     private class CubicCurve2D(
         private val x1: Double,
@@ -296,8 +309,14 @@ internal object HanziLookupCore {
         canvasHeight: Float,
         limit: Int = 16
     ): List<String> {
-        val pairs = rawStrokes.map { stroke -> stroke.map { it.x to it.y } }
-        return recognizeRaw(pairs, canvasWidth, canvasHeight, limit)
+        if (rawStrokes.isEmpty() || limit <= 0) return emptyList()
+        if (mmahDataset == null && origDataset == null) return emptyList()
+        val analyzed = analyzeStrokes(
+            rawStrokes, canvasWidth, canvasHeight,
+            xOf = { it.x.toDouble() },
+            yOf = { it.y.toDouble() }
+        )
+        return recognizeAnalyzed(analyzed, limit)
     }
 
     internal fun recognizeRaw(
@@ -307,16 +326,27 @@ internal object HanziLookupCore {
         limit: Int = 16
     ): List<String> {
         if (rawStrokes.isEmpty() || limit <= 0) return emptyList()
+        if (mmahDataset == null && origDataset == null) return emptyList()
+        val analyzed = analyzeStrokes(
+            rawStrokes, canvasWidth, canvasHeight,
+            xOf = { it.first.toDouble() },
+            yOf = { it.second.toDouble() }
+        )
+        return recognizeAnalyzed(analyzed, limit)
+    }
+
+    private fun recognizeAnalyzed(analyzed: AnalyzedInput, limit: Int): List<String> {
+        if (analyzed.strokeCount == 0 || analyzed.subStrokes.isEmpty()) return emptyList()
         val mmah = mmahDataset
         val orig = origDataset
         if (mmah == null && orig == null) return emptyList()
 
-        val analyzed = analyzeStrokes(rawStrokes, canvasWidth, canvasHeight)
-        if (analyzed.strokeCount == 0 || analyzed.subStrokes.isEmpty()) return emptyList()
-
         val perRepoLimit = max(limit * 2, 24)
-        val mmahMatches = mmah?.let { matchDataset(it, analyzed, perRepoLimit, DEFAULT_LOOSENESS) }.orEmpty()
-        val origMatches = orig?.let { matchDataset(it, analyzed, perRepoLimit, DEFAULT_LOOSENESS) }.orEmpty()
+        // Scratch buffers live for this recognition call only and are reused sequentially by the
+        // two dataset matches; concurrent recognitions each get their own instance.
+        val scratch = MatchScratch()
+        val mmahMatches = mmah?.let { matchDataset(it, analyzed, perRepoLimit, DEFAULT_LOOSENESS, scratch) }.orEmpty()
+        val origMatches = orig?.let { matchDataset(it, analyzed, perRepoLimit, DEFAULT_LOOSENESS, scratch) }.orEmpty()
 
         // Fuse both datasets: MMAH rewards spatial precision; dual-dataset consensus boosts confidence.
         val merged = LinkedHashMap<String, Double>()
@@ -348,16 +378,18 @@ internal object HanziLookupCore {
             .map { it.key }
     }
 
-    private fun analyzeStrokes(
-        rawStrokes: List<List<Pair<Float, Float>>>,
+    private inline fun <T> analyzeStrokes(
+        rawStrokes: List<List<T>>,
         canvasWidth: Float,
-        canvasHeight: Float
+        canvasHeight: Float,
+        xOf: (T) -> Double,
+        yOf: (T) -> Double
     ): AnalyzedInput {
         // Normalize screen coordinates into the 256x256 reference space expected by HanziLookup constants.
         val refSide = max(canvasWidth, canvasHeight).takeIf { it > 1f } ?: 256f
         val scale = 256.0 / refSide.toDouble()
 
-        val scaledStrokes = ArrayList<List<Pair<Double, Double>>>(rawStrokes.size)
+        val scaledStrokes = ArrayList<ScaledStroke>(rawStrokes.size)
         var left = Double.MAX_VALUE
         var right = -Double.MAX_VALUE
         var top = Double.MAX_VALUE
@@ -365,26 +397,43 @@ internal object HanziLookupCore {
 
         for (stroke in rawStrokes) {
             if (stroke.isEmpty()) continue
-            val pts = ArrayList<Pair<Double, Double>>(max(2, stroke.size))
-            for ((rawX, rawY) in stroke) {
-                val x = rawX.toDouble() * scale
-                val y = rawY.toDouble() * scale
-                if (pts.isEmpty() || dist(pts.last(), x to y) >= 0.5) {
-                    pts.add(x to y)
+            val capacity = max(2, stroke.size + 1)
+            val coords = DoubleArray(capacity * 2)
+            var count = 0
+            for (raw in stroke) {
+                val x = xOf(raw) * scale
+                val y = yOf(raw) * scale
+                if (count == 0) {
+                    coords[0] = x
+                    coords[1] = y
+                    count = 1
+                } else {
+                    val lastX = coords[(count - 1) * 2]
+                    val lastY = coords[(count - 1) * 2 + 1]
+                    val dx = lastX - x
+                    val dy = lastY - y
+                    if (sqrt(dx * dx + dy * dy) >= 0.5) {
+                        coords[count * 2] = x
+                        coords[count * 2 + 1] = y
+                        count++
+                    }
                 }
             }
-            if (pts.size == 1) {
+            if (count == 1) {
                 // Single-tap dot stroke (e.g. "丶"): synthesize a short downward-right vector.
-                val p0 = pts[0]
-                pts.add((p0.first + 4.0) to (p0.second + 4.0))
+                coords[2] = coords[0] + 4.0
+                coords[3] = coords[1] + 4.0
+                count = 2
             }
-            for ((x, y) in pts) {
+            for (i in 0 until count) {
+                val x = coords[i * 2]
+                val y = coords[i * 2 + 1]
                 if (x < left) left = x
                 if (x > right) right = x
                 if (y < top) top = y
                 if (y > bottom) bottom = y
             }
-            scaledStrokes.add(pts)
+            scaledStrokes.add(ScaledStroke(coords, count))
         }
 
         if (scaledStrokes.isEmpty()) return AnalyzedInput(0, emptyList())
@@ -395,23 +444,27 @@ internal object HanziLookupCore {
         val normalizer = sqrt(maxDim * maxDim * 2.0)
 
         val allSubStrokes = ArrayList<SubStroke>(scaledStrokes.size * 2)
-        for (pts in scaledStrokes) {
-            val pivots = getPivotIndexes(pts)
+        for (scaled in scaledStrokes) {
+            val coords = scaled.coords
+            val pivots = getPivotIndexes(scaled)
             var prevIdx = 0
             for (ix in pivots) {
                 if (ix == prevIdx) continue
-                val a = pts[prevIdx]
-                val b = pts[ix]
-                var dirInt = ((directionRad(a, b) * 256.0) / (2.0 * PI)).roundToInt() and 0xFF
+                val ax = coords[prevIdx * 2]
+                val ay = coords[prevIdx * 2 + 1]
+                val bx = coords[ix * 2]
+                val by = coords[ix * 2 + 1]
+                var dirInt = ((directionRad(ax, ay, bx, by) * 256.0) / (2.0 * PI)).roundToInt() and 0xFF
                 if (dirInt < 0) dirInt += 256
-                val normLen = if (normalizer > 1e-6) min(dist(a, b) / normalizer, 1.0) else 0.1
+                val segLen = dist(ax, ay, bx, by)
+                val normLen = if (normalizer > 1e-6) min(segLen / normalizer, 1.0) else 0.1
                 val lenInt = (normLen * 255.0).roundToInt().coerceIn(1, 255)
 
                 val cx: Int
                 val cy: Int
                 if (maxDim > 1e-6) {
-                    val mx = (a.first + b.first) * 0.5
-                    val my = (a.second + b.second) * 0.5
+                    val mx = (ax + bx) * 0.5
+                    val my = (ay + by) * 0.5
                     val nx: Double
                     val ny: Double
                     if (width > height) {
@@ -437,40 +490,46 @@ internal object HanziLookupCore {
         return AnalyzedInput(scaledStrokes.size, allSubStrokes)
     }
 
-    private fun dist(a: Pair<Double, Double>, b: Pair<Double, Double>): Double {
-        val dx = a.first - b.first
-        val dy = a.second - b.second
+    private fun dist(ax: Double, ay: Double, bx: Double, by: Double): Double {
+        val dx = ax - bx
+        val dy = ay - by
         return sqrt(dx * dx + dy * dy)
     }
 
-    private fun directionRad(a: Pair<Double, Double>, b: Pair<Double, Double>): Double {
-        val dx = a.first - b.first
-        val dy = a.second - b.second
+    private fun directionRad(ax: Double, ay: Double, bx: Double, by: Double): Double {
+        val dx = ax - bx
+        val dy = ay - by
         return PI - atan2(dy, dx)
     }
 
-    private fun getPivotIndexes(points: List<Pair<Double, Double>>): IntArray {
-        val n = points.size
+    private fun getPivotIndexes(points: ScaledStroke): IntArray {
+        val coords = points.coords
+        val n = points.count
         if (n <= 2) return intArrayOf(0, n - 1)
         val markers = BooleanArray(n)
         markers[0] = true
         var prevPtIx = 0
         var firstPtIx = 0
         var pivotPtIx = 1
-        var localLength = dist(points[firstPtIx], points[pivotPtIx])
+        var localLength = dist(coords[0], coords[1], coords[2], coords[3])
         var runningLength = localLength
 
         for (i in 2 until n) {
-            val nextPt = points[i]
-            val pivotLength = dist(points[pivotPtIx], nextPt)
+            val nextX = coords[i * 2]
+            val nextY = coords[i * 2 + 1]
+            val pivotX = coords[pivotPtIx * 2]
+            val pivotY = coords[pivotPtIx * 2 + 1]
+            val pivotLength = dist(pivotX, pivotY, nextX, nextY)
             localLength += pivotLength
             runningLength += pivotLength
-            val distFromPrev = dist(points[prevPtIx], nextPt)
-            val distFromFirst = dist(points[firstPtIx], nextPt)
+            val distFromPrev = dist(coords[prevPtIx * 2], coords[prevPtIx * 2 + 1], nextX, nextY)
+            val distFromFirst = dist(coords[firstPtIx * 2], coords[firstPtIx * 2 + 1], nextX, nextY)
             if (localLength > MAX_LOCAL_LENGTH_RATIO * distFromPrev ||
                 runningLength > MAX_RUNNING_LENGTH_RATIO * distFromFirst
             ) {
-                if (markers[prevPtIx] && dist(points[prevPtIx], points[pivotPtIx]) < MIN_SEGMENT_LENGTH) {
+                if (markers[prevPtIx] &&
+                    dist(coords[prevPtIx * 2], coords[prevPtIx * 2 + 1], pivotX, pivotY) < MIN_SEGMENT_LENGTH
+                ) {
                     markers[prevPtIx] = false
                 }
                 markers[pivotPtIx] = true
@@ -482,7 +541,12 @@ internal object HanziLookupCore {
             pivotPtIx = i
         }
         markers[pivotPtIx] = true
-        if (markers[prevPtIx] && dist(points[prevPtIx], points[pivotPtIx]) < MIN_SEGMENT_LENGTH && prevPtIx != 0) {
+        if (markers[prevPtIx] &&
+            dist(
+                coords[prevPtIx * 2], coords[prevPtIx * 2 + 1],
+                coords[pivotPtIx * 2], coords[pivotPtIx * 2 + 1]
+            ) < MIN_SEGMENT_LENGTH && prevPtIx != 0
+        ) {
             markers[prevPtIx] = false
         }
         var count = 0
@@ -524,7 +588,8 @@ internal object HanziLookupCore {
         dataset: Dataset,
         input: AnalyzedInput,
         limit: Int,
-        looseness: Double
+        looseness: Double,
+        scratch: MatchScratch
     ): List<ScoredMatch> {
         val strokeCount = input.strokeCount
         val subStrokes = input.subStrokes
@@ -538,7 +603,10 @@ internal object HanziLookupCore {
         val maxSubs = min(subCount + subRange, MAX_CHARACTER_SUB_STROKE_COUNT)
 
         val dim = MAX_CHARACTER_SUB_STROKE_COUNT + 1
-        val matrix = DoubleArray(dim * dim)
+        val matrix = scratch.matrix
+        // Reset the reused buffer so nothing from a previous dataset match can be observed,
+        // then re-seed the DP borders exactly as before.
+        matrix.fill(0.0)
         for (i in 0 until dim) {
             val pen = -AVG_SUBSTROKE_LENGTH * SKIP_PENALTY_MULTIPLIER * i
             matrix[i * dim] = pen
@@ -549,7 +617,8 @@ internal object HanziLookupCore {
         val lenTable = lengthScoreTable
         val posTable = posScoreTable
         val sbin = dataset.subStrokeBytes
-        val bestByChar = HashMap<String, Double>(limit * 2)
+        val bestByChar = scratch.bestByChar
+        bestByChar.clear()
 
         // Keep running top-K threshold to prune HashMap churn
         val topList = ArrayList<ScoredMatch>(limit + 1)
@@ -664,12 +733,25 @@ interface HandwritingEngine {
  *   the result is locked as FINAL and delivered through [onCandidates].
  * - [recognizeGen] is bumped on every ACTION_DOWN (and on [reset]); recognition jobs capture
  *   the generation at launch and silently drop their result if it changed.
- * - Results are delivered only through [onCandidates], invoked on a Dispatchers.Default thread.
+ * - Results are delivered only through [onCandidates], dispatched to the Android main thread
+ *   (Dispatchers.Main.immediate). Consumers may update UI directly from the callback.
+ * - Call [release] when the engine is no longer needed to cancel pending work and (when the
+ *   engine owns its default scope) the scope itself.
  */
-class HanziHandwritingEngine(
+class HanziHandwritingEngine private constructor(
     context: Context,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope: CoroutineScope,
+    private val ownsScope: Boolean
 ) : HandwritingEngine {
+
+    /** Engine-owned default scope; a scope passed by the caller is never cancelled by [release]. */
+    constructor(context: Context) : this(
+        context,
+        CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        true
+    )
+
+    constructor(context: Context, scope: CoroutineScope) : this(context, scope, false)
 
     /** Application context only; used for asset access. */
     private val appContext: Context = context.applicationContext
@@ -692,15 +774,21 @@ class HanziHandwritingEngine(
     private var lightweightJob: Job? = null
 
     private var loadStarted = false
+    private var loadJob: Job? = null
+
+    @Volatile
+    private var released = false
+
     private var lastCandidates: List<String> = emptyList()
     private var lastFinalGen: Long = -1L
 
     private val recognizeGen = AtomicLong(0)
 
     /**
-     * Result callback. Invoked on a background (Dispatchers.Default) thread, never on the main
-     * thread. [isFinal] is true when the result was locked after the final-recognition delay
-     * elapsed without any new stroke starting.
+     * Result callback. Always invoked on the Android main thread (dispatched through
+     * Dispatchers.Main.immediate), never on a background thread; safe to touch UI directly.
+     * [isFinal] is true when the result was locked after the final-recognition delay elapsed
+     * without any new stroke starting.
      */
     @Volatile
     var onCandidates: ((candidates: List<String>, isFinal: Boolean) -> Unit)? = null
@@ -738,6 +826,7 @@ class HanziHandwritingEngine(
     }
 
     override fun inputPoint(x: Float, y: Float, action: Int) {
+        if (released) return
         ensureLoadStarted()
 
         var finishedSnapshot: List<List<PointF>>? = null
@@ -819,21 +908,49 @@ class HanziHandwritingEngine(
         lightJob?.cancel()
     }
 
+    /**
+     * Releases this engine. Cancels pending lightweight/final recognition jobs and the
+     * dataset-load job, bumps the generation so in-flight results are dropped, and guarantees
+     * that no further [onCandidates] callback fires.
+     *
+     * Only the engine-owned default scope is cancelled; a scope injected through the
+     * constructor is left running. Safe to call multiple times, and later calls on a released
+     * engine are no-ops that do not resurrect jobs.
+     */
+    fun release() {
+        val jobs: List<Job?>
+        synchronized(stateLock) {
+            if (released) return
+            released = true
+            jobs = listOf(finalTimerJob, lightweightJob, loadJob)
+            finalTimerJob = null
+            lightweightJob = null
+            loadJob = null
+        }
+        recognizeGen.incrementAndGet()
+        for (job in jobs) {
+            job?.cancel()
+        }
+        if (ownsScope) {
+            scope.cancel()
+        }
+    }
+
     /** Must be called with [stateLock] held. Deep-copies the completed strokes. */
     private fun snapshotLocked(): List<List<PointF>> =
         strokes.map { stroke -> stroke.map { PointF(it.x, it.y) } }
 
     private fun ensureLoadStarted() {
         synchronized(stateLock) {
-            if (loadStarted) return
+            if (released || loadStarted) return
             loadStarted = true
-        }
-        scope.launch(Dispatchers.Default) {
-            val ready = runCatching { HanziLookupCore.ensureLoaded(appContext) }
-                .onFailure { Timber.w(it, "Handwriting dataset load failed") }
-                .getOrDefault(false)
-            if (!ready) {
-                Timber.w("Handwriting engine not ready: bundled datasets unavailable")
+            loadJob = scope.launch(Dispatchers.Default) {
+                val ready = runCatching { HanziLookupCore.ensureLoaded(appContext) }
+                    .onFailure { Timber.w(it, "Handwriting dataset load failed") }
+                    .getOrDefault(false)
+                if (!ready) {
+                    Timber.w("Handwriting engine not ready: bundled datasets unavailable")
+                }
             }
         }
     }
@@ -848,11 +965,16 @@ class HanziHandwritingEngine(
             val result = recognizeOnDefault(snapshot, canvasWidth, canvasHeight)
             deliverIfCurrent(result, isFinal = false, gen = gen)
         }
-        synchronized(stateLock) {
-            lightweightJob?.cancel()
-            lightweightJob = job
+        val accepted = synchronized(stateLock) {
+            if (released) {
+                false
+            } else {
+                lightweightJob?.cancel()
+                lightweightJob = job
+                true
+            }
         }
-        job.start()
+        if (accepted) job.start() else job.cancel()
     }
 
     private fun restartFinalTimer(
@@ -864,15 +986,20 @@ class HanziHandwritingEngine(
     ) {
         val job = scope.launch(Dispatchers.Default, start = CoroutineStart.LAZY) {
             delay(timeout)
-            if (recognizeGen.get() != gen) return@launch
+            if (released || recognizeGen.get() != gen) return@launch
             val result = recognizeOnDefault(snapshot, canvasWidth, canvasHeight)
             deliverIfCurrent(result, isFinal = true, gen = gen)
         }
-        synchronized(stateLock) {
-            finalTimerJob?.cancel()
-            finalTimerJob = job
+        val accepted = synchronized(stateLock) {
+            if (released) {
+                false
+            } else {
+                finalTimerJob?.cancel()
+                finalTimerJob = job
+                true
+            }
         }
-        job.start()
+        if (accepted) job.start() else job.cancel()
     }
 
     private suspend fun recognizeOnDefault(
@@ -897,14 +1024,31 @@ class HanziHandwritingEngine(
     }
 
     private fun deliverIfCurrent(candidates: List<String>, isFinal: Boolean, gen: Long) {
-        if (recognizeGen.get() != gen) return
+        if (released || recognizeGen.get() != gen) return
+        scope.launch(Dispatchers.Main.immediate) {
+            deliverOnMain(candidates, isFinal, gen)
+        }
+    }
+
+    /**
+     * Authoritative delivery point, always running on the main thread. The released, generation
+     * and "final already delivered" guards are re-checked here after the thread hop under
+     * [stateLock], so delivery order is serialized on the main thread: a late lightweight
+     * result can never follow a final result for the same generation, and a stale generation
+     * is dropped instead of being delivered after a newer one.
+     */
+    private fun deliverOnMain(candidates: List<String>, isFinal: Boolean, gen: Long) {
+        val callback: ((List<String>, Boolean) -> Unit)?
         synchronized(stateLock) {
+            if (released) return
+            if (recognizeGen.get() != gen) return
             // A final result for this generation was already delivered; drop late lightweight ones.
             if (lastFinalGen == gen) return
             if (isFinal) lastFinalGen = gen
             lastCandidates = candidates
+            callback = onCandidates
         }
-        onCandidates?.invoke(candidates, isFinal)
+        callback?.invoke(candidates, isFinal)
     }
 
     companion object {
