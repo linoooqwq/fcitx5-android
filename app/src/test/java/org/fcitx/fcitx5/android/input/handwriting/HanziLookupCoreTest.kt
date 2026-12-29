@@ -9,6 +9,8 @@ import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
 import org.junit.Test
 import java.io.File
+import kotlin.math.cos
+import kotlin.math.sin
 
 class HanziLookupCoreTest {
 
@@ -40,6 +42,39 @@ class HanziLookupCoreTest {
         val medians = JSONObject(File("src/test/resources/handwriting/medians.json").readText())
         val candidates = HanziLookupCore.recognizeRaw(readMedianStrokes(medians, "请"), 256f, 256f, 16)
         assertEquals(candidates.size, candidates.toSet().size)
+    }
+
+    @Test
+    fun perturbedStrokesRankWithinTopFive() {
+        val medians = JSONObject(File("src/test/resources/handwriting/medians.json").readText())
+        val report = mutableListOf<String>()
+        for (character in listOf("五", "是", "我", "请", "让")) {
+            val strokes = readMedianStrokes(medians, character)
+            for (jitter in listOf(6f, 12f)) {
+                val perturbed = strokes.mapIndexed { si, stroke ->
+                    val dx = sin((si * 31 + jitter).toDouble()).toFloat() * jitter
+                    val dy = cos((si * 13 + jitter).toDouble()).toFloat() * jitter
+                    stroke.map { p -> (p.first + dx) to (p.second + dy) }
+                }
+                val candidates = HanziLookupCore.recognizeRaw(perturbed, 256f, 256f, 16)
+                val rank = candidates.indexOf(character)
+                report += "$character shift=$jitter rank=${if (rank < 0) "none" else rank + 1}"
+            }
+            // Merge the first two strokes into one continuous stroke.
+            val merged = listOf(strokes[0] + strokes[1]) + strokes.drop(2)
+            val mergedCandidates = HanziLookupCore.recognizeRaw(merged, 256f, 256f, 16)
+            report += "$character merged rank=${mergedCandidates.indexOf(character).let { if (it < 0) "none" else it + 1 }}"
+            // Split the longest stroke in the middle.
+            val longest = strokes.indices.maxBy { strokes[it].size }
+            val split = strokes.toMutableList().apply {
+                val s = removeAt(longest)
+                add(longest, s.subList(0, s.size / 2))
+                add(longest + 1, s.subList(s.size / 2, s.size))
+            }
+            val splitCandidates = HanziLookupCore.recognizeRaw(split, 256f, 256f, 16)
+            report += "$character split rank=${splitCandidates.indexOf(character).let { if (it < 0) "none" else it + 1 }}"
+        }
+        println("PERTURB\n" + report.joinToString("\n"))
     }
 
     private fun readMedianStrokes(medians: JSONObject, character: String): List<List<Pair<Float, Float>>> =
