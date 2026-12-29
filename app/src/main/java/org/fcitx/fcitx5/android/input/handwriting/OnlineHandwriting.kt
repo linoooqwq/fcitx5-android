@@ -1,0 +1,151 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+package org.fcitx.fcitx5.android.input.handwriting
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PointF
+import android.util.AtomicFile
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.URI
+import javax.net.ssl.HttpsURLConnection
+
+internal object OnlineHandwriting {
+    const val DEFAULT_ENDPOINT = "https://api.openai.com/v1/chat/completions"
+    const val DEFAULT_MODEL = "gpt-4.1-mini"
+
+    data class Config(val endpoint: String, val model: String, val key: String) {
+        fun isValid(): Boolean = runCatching {
+            val uri = URI(endpoint)
+            uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
+                uri.fragment == null && model.isNotBlank() && key.isNotBlank() &&
+                key.all { it in '!'..'~' }
+        }.getOrDefault(false)
+    }
+
+    private fun configFile(context: Context) = AtomicFile(File(context.noBackupFilesDir, "handwriting-ai.json"))
+
+    @Synchronized
+    fun load(context: Context): Config? = runCatching {
+        val json = JSONObject(configFile(context).readFully().decodeToString())
+        Config(json.getString("endpoint"), json.getString("model"), json.getString("key"))
+            .takeIf { it.isValid() }
+    }.getOrNull()
+
+    @Synchronized
+    fun save(context: Context, config: Config) {
+        require(config.isValid())
+        val file = configFile(context)
+        val output = file.startWrite()
+        try {
+            output.write(JSONObject().put("endpoint", config.endpoint).put("model", config.model)
+                .put("key", config.key).toString().encodeToByteArray())
+            file.finishWrite(output)
+        } catch (e: Exception) {
+            file.failWrite(output)
+            throw e
+        }
+    }
+
+    @Synchronized
+    fun clear(context: Context) = configFile(context).delete()
+
+    fun recognize(config: Config, strokes: List<List<PointF>>): List<String> {
+        val image = encodeInk(strokes)
+        val content = JSONArray()
+            .put(JSONObject().put("type", "text").put("text",
+                "Identify the single handwritten Chinese character in this image. " +
+                    "Return up to five likely single Han characters, most likely first, " +
+                    "one per line, with no other text. Return an empty response if unreadable."))
+            .put(JSONObject().put("type", "image_url").put("image_url",
+                JSONObject().put("url", "data:image/png;base64,$image")))
+        val request = JSONObject().put("model", config.model)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
+            .toString().encodeToByteArray()
+
+        val connection = URI(config.endpoint).toURL().openConnection() as HttpsURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 8_000
+            connection.readTimeout = 15_000
+            connection.doOutput = true
+            connection.setFixedLengthStreamingMode(request.size)
+            connection.setRequestProperty("Authorization", "Bearer ${config.key}")
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.outputStream.use { it.write(request) }
+            check(connection.responseCode in 200..299)
+            val response = connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                val buffer = CharArray(4096)
+                buildString {
+                    while (true) {
+                        val count = reader.read(buffer)
+                        if (count < 0) break
+                        check(length + count <= 65_536)
+                        append(buffer, 0, count)
+                    }
+                }
+            }
+            val message = JSONObject(response).getJSONArray("choices").getJSONObject(0)
+                .getJSONObject("message").optString("content")
+            return parseCandidates(message)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    internal fun parseCandidates(text: String): List<String> = text.lineSequence()
+        .map { it.trim() }
+        .filter { it.codePointCount(0, it.length) == 1 && isHan(it.codePointAt(0)) }
+        .distinct()
+        .take(5)
+        .toList()
+
+    private fun isHan(codePoint: Int): Boolean = codePoint == 0x3007 ||
+        codePoint in 0x3400..0x4DBF || codePoint in 0x4E00..0x9FFF ||
+        codePoint in 0xF900..0xFAFF || codePoint in 0x20000..0x2EE5F ||
+        codePoint in 0x2F800..0x2FA1F || codePoint in 0x30000..0x3347F
+
+    private fun encodeInk(strokes: List<List<PointF>>): String {
+        val points = strokes.flatten()
+        val left = points.minOf { it.x }
+        val right = points.maxOf { it.x }
+        val top = points.minOf { it.y }
+        val bottom = points.maxOf { it.y }
+        val scale = 208f / maxOf(right - left, bottom - top, 1f)
+        fun x(p: PointF) = (p.x - (left + right) / 2) * scale + 128
+        fun y(p: PointF) = (p.y - (top + bottom) / 2) * scale + 128
+
+        val bitmap = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(Color.WHITE)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK
+                strokeWidth = 8f
+                strokeCap = Paint.Cap.ROUND
+            }
+            for (stroke in strokes) {
+                if (stroke.isEmpty()) continue
+                val start = stroke.first()
+                canvas.drawCircle(x(start), y(start), 4f, paint)
+                for (i in 1 until stroke.size) {
+                    val a = stroke[i - 1]
+                    val b = stroke[i]
+                    canvas.drawLine(x(a), y(a), x(b), y(b), paint)
+                }
+            }
+            val bytes = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes)
+            return Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+}

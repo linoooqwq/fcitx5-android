@@ -332,4 +332,16 @@
 <string name="handwriting_loading">Loading offline handwriting dictionary…</string>
 <string name="handwriting_load_failed">Failed to load handwriting data</string>
 <string name="handwriting_no_match">No matching character found</string>
+    <string name="handwriting_ai_action">AI</string>
+    <string name="handwriting_ai_wait">AI…</string>
+    <string name="handwriting_ai_settings">Online handwriting recognition</string>
+    <string name="handwriting_ai_summary">Tap AI in handwriting mode to send the current character’s strokes as an image to your configured provider. Use a vision model with an OpenAI-compatible Chat Completions endpoint.</string>
+    <string name="handwriting_ai_endpoint">HTTPS API endpoint</string>
+    <string name="handwriting_ai_model">Vision model</string>
+    <string name="handwriting_ai_key">API key</string>
+    <string name="handwriting_ai_disable">Disable</string>
+    <string name="handwriting_ai_invalid">Enter a full HTTPS endpoint, model name and valid API key.</string>
+    <string name="handwriting_ai_save_failed">Could not save AI settings.</string>
+    <string name="handwriting_ai_failed">AI recognition failed. Check the connection and API settings.</string>
+    <string name="handwriting_ai_clear_samples">Clear learned handwriting?</string>
 </resources>

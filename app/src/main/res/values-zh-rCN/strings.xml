@@ -332,4 +332,16 @@
 <string name="handwriting_loading">正在加载离线手写字库…</string>
 <string name="handwriting_load_failed">手写字库加载失败</string>
 <string name="handwriting_no_match">未识别到匹配汉字，请重试</string>
+    <string name="handwriting_ai_action">AI 识字</string>
+    <string name="handwriting_ai_wait">识别中…</string>
+    <string name="handwriting_ai_settings">联网 AI 手写识字</string>
+    <string name="handwriting_ai_summary">在手写面板点「AI 识字」后，输入法会把当前单字的笔迹图片发给你配置的服务商。请使用支持图片输入且兼容 OpenAI Chat Completions 的接口。</string>
+    <string name="handwriting_ai_endpoint">HTTPS 接口地址</string>
+    <string name="handwriting_ai_model">视觉模型名称</string>
+    <string name="handwriting_ai_key">API 密钥</string>
+    <string name="handwriting_ai_disable">停用</string>
+    <string name="handwriting_ai_invalid">请填写完整的 HTTPS 接口地址、模型名称和有效的 API 密钥。</string>
+    <string name="handwriting_ai_save_failed">无法保存 AI 设置。</string>
+    <string name="handwriting_ai_failed">AI 识别失败，请检查网络和接口设置。</string>
+    <string name="handwriting_ai_clear_samples">清除已学习的笔迹？</string>
 </resources>

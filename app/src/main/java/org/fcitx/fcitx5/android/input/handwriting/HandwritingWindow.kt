@@ -7,20 +7,25 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
+import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.fcitx.fcitx5.android.R
 import org.fcitx.fcitx5.android.core.FcitxKeyMapping
+import org.fcitx.fcitx5.android.core.CapabilityFlags
 import org.fcitx.fcitx5.android.core.KeyStates
 import org.fcitx.fcitx5.android.core.KeySym
 import org.fcitx.fcitx5.android.data.InputFeedbacks
@@ -30,6 +35,7 @@ import org.fcitx.fcitx5.android.data.theme.ThemeManager
 import org.fcitx.fcitx5.android.input.AutoScaleTextView
 import org.fcitx.fcitx5.android.input.FcitxInputMethodService
 import org.fcitx.fcitx5.android.input.bar.ui.ToolButton
+import org.fcitx.fcitx5.android.input.broadcast.InputBroadcastReceiver
 import org.fcitx.fcitx5.android.input.dependency.inputMethodService
 import org.fcitx.fcitx5.android.input.dependency.theme
 import org.fcitx.fcitx5.android.input.keyboard.CommonKeyActionListener
@@ -53,7 +59,7 @@ import splitties.views.dsl.core.wrapContent
  * (HanziLookupJS / Make Me a Hanzi). Provides instant stroke recognition, scrollable candidate strip,
  * idle punctuation shortcuts, undo/clear, backspace, space, and return.
  */
-class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
+class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>(), InputBroadcastReceiver {
 
     private val service: FcitxInputMethodService by manager.inputMethodService()
     private val theme: Theme by manager.theme()
@@ -71,6 +77,22 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
     private var preloadJob: Job? = null
     private var recognizeJob: Job? = null
     private var recognizeGen = 0L
+    private var onlineJob: Job? = null
+    private var onlineConfig: OnlineHandwriting.Config? = null
+    private var ink = emptyList<List<PointF>>()
+    private var localCandidates = emptyList<String>()
+    private var onlineCandidates = emptyList<String>()
+    private var inkWidth = 0f
+    private var inkHeight = 0f
+
+    private val aiButton by lazy {
+        createActionKey(
+            context.getString(R.string.handwriting_ai_action),
+            accent = false,
+            sound = InputFeedbacks.SoundEffect.Standard,
+            onClick = ::recognizeOnline
+        ).apply { visibility = View.GONE }
+    }
 
     private val idlePunctuations = listOf("，", "。", "？", "！", "、", "：", "；", "“", "”")
 
@@ -96,6 +118,7 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
 
     private val barExtension by lazy {
         context.horizontalLayout {
+            add(aiButton, lParams(wrapContent, dp(40)))
             add(undoButton, lParams(dp(40), dp(40)))
             add(backToKeyboardButton, lParams(dp(40), dp(40)))
         }
@@ -144,6 +167,7 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
                     // the candidate strip after the ink is gone.
                     ++recognizeGen
                     recognizeJob?.cancel()
+                    clearOnlineInput()
                     canvasView.fadeOutAndClear()
                     renderIdlePunctuations()
                 },
@@ -263,6 +287,11 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
     private fun triggerRecognition(strokes: List<List<PointF>>, width: Float, height: Float) {
         val gen = ++recognizeGen
         recognizeJob?.cancel()
+        clearOnlineInput()
+        ink = strokes
+        inkWidth = width
+        inkHeight = height
+        updateOnlineButton()
         if (strokes.isEmpty()) {
             renderIdlePunctuations()
             return
@@ -273,22 +302,88 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
             }
             if (gen != recognizeGen) return@launch
             if (!ready) {
-                renderMessage(context.getString(R.string.handwriting_load_failed))
+                if (onlineCandidates.isEmpty()) renderMessage(context.getString(R.string.handwriting_load_failed))
                 return@launch
             }
             val matches = withContext(Dispatchers.Default) {
                 HanziHandwritingEngine.recognize(strokes, width, height, limit = 16)
             }
+            val personalized = if (onlineConfig != null && canSendInk(service.currentInputEditorInfo)) {
+                withContext(Dispatchers.IO) {
+                    PersonalHandwriting.suggest(context, HanziLookupCore.inkFeatures(strokes, width, height))
+                }
+            } else emptyList()
             if (gen != recognizeGen) return@launch
-            if (matches.isEmpty()) {
+            localCandidates = (personalized + matches).distinct().take(16)
+            val candidates = (onlineCandidates + localCandidates).distinct()
+            if (candidates.isEmpty()) {
                 renderMessage(context.getString(R.string.handwriting_no_match))
             } else {
-                renderCandidates(matches)
+                renderCandidates(candidates)
             }
         }
     }
 
+    private fun clearOnlineInput() {
+        onlineJob?.cancel()
+        onlineJob = null
+        ink = emptyList()
+        localCandidates = emptyList()
+        onlineCandidates = emptyList()
+        updateOnlineButton()
+    }
+
+    private fun canSendInk(editor: EditorInfo?): Boolean {
+        if (editor == null || editor.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0) return false
+        val variation = editor.inputType and InputType.TYPE_MASK_VARIATION
+        return when (editor.inputType and InputType.TYPE_MASK_CLASS) {
+            InputType.TYPE_CLASS_TEXT -> variation != InputType.TYPE_TEXT_VARIATION_PASSWORD &&
+                variation != InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD &&
+                variation != InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            InputType.TYPE_CLASS_NUMBER -> variation != InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            else -> true
+        }
+    }
+
+    private fun updateOnlineButton() {
+        aiButton.visibility = if (onlineConfig != null && canSendInk(service.currentInputEditorInfo)) View.VISIBLE else View.GONE
+        aiButton.isEnabled = ink.isNotEmpty() && onlineJob == null
+        aiButton.alpha = if (aiButton.isEnabled) 1f else 0.5f
+        aiButton.setText(if (onlineJob == null) R.string.handwriting_ai_action else R.string.handwriting_ai_wait)
+    }
+
+    private fun recognizeOnline() {
+        val config = onlineConfig ?: return
+        val editor = service.currentInputEditorInfo
+        val strokes = ink
+        if (!canSendInk(editor) || strokes.isEmpty() || onlineJob != null) return
+        val gen = recognizeGen
+        onlineJob = service.lifecycleScope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) { OnlineHandwriting.recognize(config, strokes) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (gen != recognizeGen) return@launch
+            onlineJob = null
+            updateOnlineButton()
+            if (editor !== service.currentInputEditorInfo || !canSendInk(editor)) return@launch
+            when {
+                result == null -> Toast.makeText(context, R.string.handwriting_ai_failed, Toast.LENGTH_SHORT).show()
+                result.isEmpty() -> Toast.makeText(context, R.string.handwriting_no_match, Toast.LENGTH_SHORT).show()
+                else -> {
+                    onlineCandidates = result
+                    renderCandidates((result + localCandidates).distinct())
+                }
+            }
+        }
+        updateOnlineButton()
+    }
+
     private fun renderCandidates(chars: List<String>) {
+        val gen = recognizeGen
         candidateContainer.removeAllViews()
         candidateScroll.scrollTo(0, 0)
         val fontSizeSp = AppPrefs.getInstance().candidates.fontSize.getValue().coerceIn(18, 26).toFloat()
@@ -331,6 +426,18 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
                     }
                 }
                 setOnClickListener {
+                    if (gen != recognizeGen) return@setOnClickListener
+                    if (ch in onlineCandidates && canSendInk(service.currentInputEditorInfo)) {
+                        val strokes = ink
+                        val width = inkWidth
+                        val height = inkHeight
+                        val app = context.applicationContext
+                        service.lifecycleScope.launch(Dispatchers.IO) {
+                            runCatching {
+                                PersonalHandwriting.learn(app, ch, HanziLookupCore.inkFeatures(strokes, width, height))
+                            }
+                        }
+                    }
                     InputFeedbacks.hapticFeedback(it)
                     InputFeedbacks.soundEffect(InputFeedbacks.SoundEffect.Standard)
                     commonKeyActionListener.listener.onKeyAction(
@@ -341,6 +448,7 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
                     // the candidate strip after the ink is gone.
                     ++recognizeGen
                     recognizeJob?.cancel()
+                    clearOnlineInput()
                     canvasView.fadeOutAndClear()
                     renderIdlePunctuations()
                 }
@@ -394,6 +502,7 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
                     // the candidate strip after the ink is gone.
                     ++recognizeGen
                     recognizeJob?.cancel()
+                    clearOnlineInput()
                     canvasView.fadeOutAndClear()
                 }
             }
@@ -421,6 +530,8 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
     }
 
     override fun onAttached() {
+        onlineConfig = OnlineHandwriting.load(context)
+        updateOnlineButton()
         if (!HanziHandwritingEngine.isReady) {
             renderMessage(context.getString(R.string.handwriting_loading))
             preloadJob?.cancel()
@@ -438,7 +549,17 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>() {
         }
     }
 
+    override fun onStartInput(info: EditorInfo, capFlags: CapabilityFlags) {
+        if (!::canvasView.isInitialized || !canvasView.isAttachedToWindow) return
+        ++recognizeGen
+        recognizeJob?.cancel()
+        clearOnlineInput()
+        canvasView.clear()
+        renderIdlePunctuations()
+    }
+
     override fun onDetached() {
+        clearOnlineInput()
         preloadJob?.cancel()
         preloadJob = null
         recognizeJob?.cancel()

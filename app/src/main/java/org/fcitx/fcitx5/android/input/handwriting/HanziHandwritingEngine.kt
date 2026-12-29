@@ -324,6 +324,21 @@ internal object HanziLookupCore {
         return recognizeAnalyzed(analyzed, limit)
     }
 
+    fun inkFeatures(strokes: List<List<PointF>>, width: Float, height: Float): ByteArray {
+        val analyzed = analyzeStrokes(strokes, width, height, { it.x.toDouble() }, { it.y.toDouble() })
+        if (analyzed.subStrokes.isEmpty() || analyzed.subStrokes.size > MAX_CHARACTER_SUB_STROKE_COUNT ||
+            analyzed.strokeCount > MAX_CHARACTER_STROKE_COUNT) return byteArrayOf()
+        return ByteArray(1 + analyzed.subStrokes.size * 4).apply {
+            this[0] = analyzed.strokeCount.toByte()
+            analyzed.subStrokes.forEachIndexed { i, stroke ->
+                this[1 + i * 4] = stroke.direction.toByte()
+                this[2 + i * 4] = stroke.length.toByte()
+                this[3 + i * 4] = stroke.centerX.toByte()
+                this[4 + i * 4] = stroke.centerY.toByte()
+            }
+        }
+    }
+
     private fun recognizeAnalyzed(analyzed: AnalyzedInput, limit: Int): List<String> {
         if (analyzed.strokeCount == 0 || analyzed.subStrokes.isEmpty()) return emptyList()
         val mmah = mmahDataset

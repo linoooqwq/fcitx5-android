@@ -327,4 +327,16 @@
     <string name="handwriting_loading">正在載入離線手寫字庫…</string>
     <string name="handwriting_load_failed">手寫字庫載入失敗</string>
     <string name="handwriting_no_match">未辨識到相符漢字，請重試</string>
+    <string name="handwriting_ai_action">AI 識字</string>
+    <string name="handwriting_ai_wait">辨識中…</string>
+    <string name="handwriting_ai_settings">連線 AI 手寫辨識</string>
+    <string name="handwriting_ai_summary">在手寫面板點選「AI 識字」後，輸入法會將目前單字的筆跡圖片傳送到你設定的服務商。請使用支援圖片輸入且相容 OpenAI Chat Completions 的介面。</string>
+    <string name="handwriting_ai_endpoint">HTTPS API 網址</string>
+    <string name="handwriting_ai_model">視覺模型名稱</string>
+    <string name="handwriting_ai_key">API 金鑰</string>
+    <string name="handwriting_ai_disable">停用</string>
+    <string name="handwriting_ai_invalid">請填寫完整的 HTTPS API 網址、模型名稱和有效的 API 金鑰。</string>
+    <string name="handwriting_ai_save_failed">無法儲存 AI 設定。</string>
+    <string name="handwriting_ai_failed">AI 辨識失敗，請檢查網路和 API 設定。</string>
+    <string name="handwriting_ai_clear_samples">清除已學習的筆跡？</string>
 </resources>
