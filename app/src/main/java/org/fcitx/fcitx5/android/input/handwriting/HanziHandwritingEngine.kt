@@ -338,6 +338,11 @@ internal object HanziLookupCore {
         val origMatches = orig?.let { matchDataset(it, analyzed, perRepoLimit, DEFAULT_LOOSENESS, scratch) }.orEmpty()
 
         // Fuse both datasets: MMAH rewards spatial precision; dual-dataset consensus boosts confidence.
+        // The orig dataset has a higher raw score scale, so orig-only candidates are rescaled to the
+        // MMAH scale; otherwise they crowd out MMAH's top hits.
+        val mmahTop = mmahMatches.firstOrNull()?.score
+        val origTop = origMatches.firstOrNull()?.score
+        val origScale = if (mmahTop != null && origTop != null && origTop > 0.0) mmahTop / origTop else 1.0
         val merged = LinkedHashMap<String, Double>()
         val mmahSet = HashSet<String>(mmahMatches.size)
         for (m in mmahMatches) {
@@ -354,7 +359,7 @@ internal object HanziLookupCore {
                 val base = max(prev ?: m.score, m.score)
                 base + 0.18
             } else {
-                m.score
+                m.score * origScale
             }
             if (prev == null || candidateScore > prev) {
                 merged[m.character] = candidateScore
