@@ -348,34 +348,22 @@ internal object HanziLookupCore {
         val mmahMatches = mmah?.let { matchDataset(it, analyzed, perRepoLimit, DEFAULT_LOOSENESS, scratch) }.orEmpty()
         val origMatches = orig?.let { matchDataset(it, analyzed, perRepoLimit, DEFAULT_LOOSENESS, scratch) }.orEmpty()
 
-        // Fuse both datasets: MMAH rewards spatial precision; dual-dataset consensus boosts confidence.
-        val merged = LinkedHashMap<String, Double>()
-        val mmahSet = HashSet<String>(mmahMatches.size)
-        for (m in mmahMatches) {
-            mmahSet.add(m.character)
-            val weighted = if (m.score >= 0.0) m.score * 1.08 else m.score / 1.08
-            val prev = merged[m.character]
-            if (prev == null || weighted > prev) {
-                merged[m.character] = weighted
-            }
+        // Fuse both datasets: MMAH has stroke centers so it is the primary signal. The orig dataset
+        // has a different raw score scale, so it only contributes a fixed bonus when it agrees.
+        val origRank = HashMap<String, Int>(origMatches.size)
+        for ((rank, m) in origMatches.withIndex()) {
+            origRank[m.character] = rank
         }
-        for (m in origMatches) {
-            val prev = merged[m.character]
-            val candidateScore = if (m.character in mmahSet) {
-                val base = max(prev ?: m.score, m.score)
-                base + 0.18
-            } else {
-                m.score
+        val mmahCharacters = mmahMatches.mapTo(HashSet(mmahMatches.size)) { it.character }
+        val fused = mmahMatches
+            .map { m ->
+                val bonus = origRank[m.character]?.let { rank -> (perRepoLimit - rank).toDouble() / perRepoLimit * 0.15 } ?: 0.0
+                m.copy(score = m.score + bonus)
             }
-            if (prev == null || candidateScore > prev) {
-                merged[m.character] = candidateScore
-            }
-        }
-
-        return merged.entries
-            .sortedByDescending { it.value }
-            .take(limit)
-            .map { it.key }
+            .sortedByDescending { it.score }
+            .map { it.character }
+        val origOnly = origMatches.map { it.character }.filter { it !in mmahCharacters }
+        return (fused + origOnly).take(limit)
     }
 
     private inline fun <T> analyzeStrokes(
