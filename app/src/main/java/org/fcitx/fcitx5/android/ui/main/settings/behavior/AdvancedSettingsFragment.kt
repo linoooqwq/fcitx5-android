@@ -7,8 +7,11 @@ package org.fcitx.fcitx5.android.ui.main.settings.behavior
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
+import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -16,6 +19,8 @@ import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceScreen
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -159,6 +164,7 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
             orientation = LinearLayout.VERTICAL
             val padding = (24 * resources.displayMetrics.density).toInt()
             setPadding(padding, 0, padding, 0)
+            addView(TextView(ctx).apply { setText(R.string.handwriting_ai_summary) })
         }
         fun field(label: Int, value: String, type: Int) = EditText(ctx).apply {
             inputType = type
@@ -174,10 +180,19 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
             current?.model ?: OnlineHandwriting.DEFAULT_MODEL, InputType.TYPE_CLASS_TEXT)
         val key = field(R.string.handwriting_ai_key, current?.key.orEmpty(),
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        val listModels = Button(ctx).apply { setText(R.string.handwriting_ai_get_models) }
+        val testConnection = Button(ctx).apply { setText(R.string.handwriting_ai_test_connection) }
+        for (button in listOf(listModels, testConnection)) fields.addView(button)
+        val status = TextView(ctx).apply {
+            accessibilityLiveRegion = TextView.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        fields.addView(status)
+        val scroll = ScrollView(ctx).apply { addView(fields) }
+        fun readConfig() = OnlineHandwriting.Config(endpoint.text.toString().trim(),
+            model.text.toString().trim(), key.text.toString().trim())
         val dialog = AlertDialog.Builder(ctx)
             .setTitle(R.string.handwriting_ai_settings)
-            .setMessage(R.string.handwriting_ai_summary)
-            .setView(fields)
+            .setView(scroll)
             .setPositiveButton(android.R.string.ok, null)
             .setNegativeButton(android.R.string.cancel, null)
             .apply {
@@ -185,9 +200,74 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
                     setNeutralButton(R.string.handwriting_ai_disable) { _, _ -> OnlineHandwriting.clear(ctx) }
                 }
             }.show()
+        var requestJob: Job? = null
+        dialog.setOnDismissListener { requestJob?.cancel() }
+
+        fun <T> runCheck(config: OnlineHandwriting.Config, check: () -> T, onResult: (T) -> Unit) {
+            if (requestJob?.isActive == true) return
+            listModels.isEnabled = false
+            testConnection.isEnabled = false
+            status.setText(R.string.handwriting_ai_checking)
+            requestJob = viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val result = withContext(Dispatchers.IO) { check() }
+                    if (dialog.isShowing && readConfig() == config) onResult(result)
+                    else status.text = ""
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    status.text = when {
+                        readConfig() != config -> ""
+                        e is OnlineHandwriting.HttpFailure && e.status in listOf(401, 403) ->
+                            getString(R.string.handwriting_ai_auth_failed, e.status)
+                        e is OnlineHandwriting.HttpFailure -> getString(R.string.handwriting_ai_http_failed, e.status)
+                        else -> getString(R.string.handwriting_ai_failed)
+                    }
+                } finally {
+                    listModels.isEnabled = true
+                    testConnection.isEnabled = true
+                }
+            }
+        }
+
+        listModels.setOnClickListener {
+            val config = readConfig()
+            if (!config.hasCredentials()) {
+                status.setText(R.string.handwriting_ai_missing_credentials)
+                return@setOnClickListener
+            }
+            val validPath = runCatching { OnlineHandwriting.modelsEndpoint(config.endpoint) }.isSuccess
+            if (!validPath) {
+                status.setText(R.string.handwriting_ai_models_unsupported_endpoint)
+                return@setOnClickListener
+            }
+            runCheck(config, { OnlineHandwriting.listModels(config) }) { models ->
+                if (models.isEmpty()) {
+                    status.setText(R.string.handwriting_ai_no_models)
+                } else {
+                    status.text = ""
+                    AlertDialog.Builder(ctx)
+                        .setTitle(R.string.handwriting_ai_get_models)
+                        .setItems(models.toTypedArray()) { _, index ->
+                            model.setText(models[index])
+                        }
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show()
+                }
+            }
+        }
+        testConnection.setOnClickListener {
+            val config = readConfig()
+            if (!config.isValid()) {
+                status.setText(R.string.handwriting_ai_invalid)
+                return@setOnClickListener
+            }
+            runCheck(config, { OnlineHandwriting.testConnection(config) }) { passed ->
+                status.setText(if (passed) R.string.handwriting_ai_test_passed else R.string.handwriting_ai_test_no_result)
+            }
+        }
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val config = OnlineHandwriting.Config(endpoint.text.toString().trim(),
-                model.text.toString().trim(), key.text.toString().trim())
+            val config = readConfig()
             if (!config.isValid()) {
                 ctx.toast(getString(R.string.handwriting_ai_invalid))
                 return@setOnClickListener

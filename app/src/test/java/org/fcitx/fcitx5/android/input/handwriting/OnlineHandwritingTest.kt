@@ -3,8 +3,23 @@ package org.fcitx.fcitx5.android.input.handwriting
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.json.JSONObject
 
 class OnlineHandwritingTest {
+    @Test
+    fun modelEndpointPreservesProviderPrefixAndQuery() {
+        assertEquals("https://api.deepseek.com/models",
+            OnlineHandwriting.modelsEndpoint("https://api.deepseek.com/chat/completions").toString())
+        assertEquals("https://gateway.example/openai/v1/models?project=abc%2Fdef",
+            OnlineHandwriting.modelsEndpoint("https://gateway.example/openai/v1/chat/completions/?project=abc%2Fdef").toString())
+    }
+
+    @Test
+    fun modelListSkipsMissingIdsAndDeduplicates() {
+        val payload = JSONObject("""{"data":[{"id":"b"},{},{"id":"a"},{"id":"a"},{"id":null}]}""")
+        assertEquals(listOf("a", "b"), OnlineHandwriting.parseModels(payload))
+    }
+
     @Test
     fun modelOutputKeepsOnlyUniqueSingleHanCharacters() {
         val response = "謝\n谢\n𠮷\n謝\n不知道\nA\n一\n二\n三"

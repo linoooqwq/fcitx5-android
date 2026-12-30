@@ -13,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.net.URI
 import javax.net.ssl.HttpsURLConnection
 
@@ -21,13 +22,17 @@ internal object OnlineHandwriting {
     const val DEFAULT_MODEL = "gpt-4.1-mini"
 
     data class Config(val endpoint: String, val model: String, val key: String) {
-        fun isValid(): Boolean = runCatching {
+        fun hasCredentials(): Boolean = runCatching {
             val uri = URI(endpoint)
             uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
-                uri.fragment == null && model.isNotBlank() && key.isNotBlank() &&
+                uri.fragment == null && key.isNotBlank() &&
                 key.all { it in '!'..'~' }
         }.getOrDefault(false)
+
+        fun isValid(): Boolean = hasCredentials() && model.isNotBlank()
     }
+
+    class HttpFailure(val status: Int) : IOException()
 
     private fun configFile(context: Context) = AtomicFile(File(context.noBackupFilesDir, "handwriting-ai.json"))
 
@@ -69,32 +74,68 @@ internal object OnlineHandwriting {
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
             .toString().encodeToByteArray()
 
-        val connection = URI(config.endpoint).toURL().openConnection() as HttpsURLConnection
+        val response = request(URI(config.endpoint), config.key, request)
+        val message = response.getJSONArray("choices").getJSONObject(0)
+            .getJSONObject("message").optString("content")
+        return parseCandidates(message)
+    }
+
+    fun testConnection(config: Config): Boolean {
+        val testStrokes = listOf(
+            listOf(PointF(42f, 38f), PointF(210f, 38f)),
+            listOf(PointF(62f, 125f), PointF(192f, 125f)),
+            listOf(PointF(24f, 218f), PointF(232f, 218f))
+        )
+        return recognize(config, testStrokes).isNotEmpty()
+    }
+
+    fun listModels(config: Config): List<String> =
+        parseModels(request(modelsEndpoint(config.endpoint), config.key))
+
+    internal fun modelsEndpoint(endpoint: String): URI {
+        val uri = URI(endpoint)
+        val path = uri.rawPath.trimEnd('/')
+        require(path.endsWith("/chat/completions"))
+        val query = uri.rawQuery?.let { "?$it" }.orEmpty()
+        return URI("https://${uri.rawAuthority}${path.removeSuffix("/chat/completions")}/models$query")
+    }
+
+    internal fun parseModels(response: JSONObject): List<String> {
+        val models = response.getJSONArray("data")
+        return (0 until models.length()).mapNotNull { i ->
+            val id = models.optJSONObject(i)?.opt("id") as? String
+            id?.takeIf { it.isNotBlank() }
+        }.distinct().sorted()
+    }
+
+    private fun request(uri: URI, key: String, body: ByteArray? = null): JSONObject {
+        val connection = uri.toURL().openConnection() as HttpsURLConnection
         try {
-            connection.requestMethod = "POST"
+            connection.requestMethod = if (body == null) "GET" else "POST"
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 8_000
             connection.readTimeout = 15_000
-            connection.doOutput = true
-            connection.setFixedLengthStreamingMode(request.size)
-            connection.setRequestProperty("Authorization", "Bearer ${config.key}")
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.outputStream.use { it.write(request) }
-            check(connection.responseCode in 200..299)
+            connection.setRequestProperty("Authorization", "Bearer $key")
+            if (body != null) {
+                connection.doOutput = true
+                connection.setFixedLengthStreamingMode(body.size)
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.outputStream.use { it.write(body) }
+            }
+            val status = connection.responseCode
+            if (status !in 200..299) throw HttpFailure(status)
             val response = connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                 val buffer = CharArray(4096)
                 buildString {
                     while (true) {
                         val count = reader.read(buffer)
                         if (count < 0) break
-                        check(length + count <= 65_536)
+                        check(length + count <= 1_048_576)
                         append(buffer, 0, count)
                     }
                 }
             }
-            val message = JSONObject(response).getJSONArray("choices").getJSONObject(0)
-                .getJSONObject("message").optString("content")
-            return parseCandidates(message)
+            return JSONObject(response)
         } finally {
             connection.disconnect()
         }

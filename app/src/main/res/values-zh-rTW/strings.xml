@@ -339,4 +339,14 @@
     <string name="handwriting_ai_save_failed">無法儲存 AI 設定。</string>
     <string name="handwriting_ai_failed">AI 辨識失敗，請檢查網路和 API 設定。</string>
     <string name="handwriting_ai_clear_samples">清除已學習的筆跡？</string>
+    <string name="handwriting_ai_get_models">取得模型</string>
+    <string name="handwriting_ai_test_connection">測試連線</string>
+    <string name="handwriting_ai_checking">正在請求…</string>
+    <string name="handwriting_ai_missing_credentials">請填寫 HTTPS API 網址和 API 金鑰。</string>
+    <string name="handwriting_ai_models_unsupported_endpoint">取得模型需要使用以 /chat/completions 結尾的 API 網址。</string>
+    <string name="handwriting_ai_no_models">服務沒有傳回模型。</string>
+    <string name="handwriting_ai_test_passed">連線測試通過，模型傳回了測試圖片的候選字。</string>
+    <string name="handwriting_ai_test_no_result">已連線，但模型沒有為測試圖片傳回可用的漢字候選。</string>
+    <string name="handwriting_ai_auth_failed">驗證失敗（HTTP %1$d），請檢查 API 金鑰和權限。</string>
+    <string name="handwriting_ai_http_failed">服務傳回 HTTP %1$d，請檢查 API 網址、模型或帳戶額度。</string>
 </resources>
