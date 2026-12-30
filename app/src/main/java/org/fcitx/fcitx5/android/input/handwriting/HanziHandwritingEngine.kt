@@ -40,6 +40,12 @@ internal object HanziLookupCore {
     private const val SKIP_PENALTY_MULTIPLIER = 1.75
     private const val CORRECT_NUM_STROKES_BONUS = 0.1
     private const val CORRECT_NUM_STROKES_CAP = 10
+    private const val MERGED_STROKE_TURN = 100
+    private const val SHORT_BRIDGE_TURN = 80
+    private const val SHORT_BRIDGE_OUTER_TURN = 110
+    private const val SHORT_BRIDGE_MIN_LENGTH = 20.0
+    private const val SHORT_BRIDGE_MAX_RATIO = 0.9
+    private const val TERMINAL_EXTENSION_RATIO = 1.3
 
     private class Dataset(
         val chars: Array<String>,
@@ -452,8 +458,10 @@ internal object HanziLookupCore {
         val maxDim = max(width, height)
         val normalizer = sqrt(maxDim * maxDim * 2.0)
 
-        val allSubStrokes = ArrayList<SubStroke>(scaledStrokes.size * 2)
-        for (scaled in scaledStrokes) {
+        // Splitting only removes segments between existing endpoints, so the global box is unchanged.
+        val analysisStrokes = splitMergedStrokes(scaledStrokes)
+        val allSubStrokes = ArrayList<SubStroke>(analysisStrokes.size * 2)
+        for (scaled in analysisStrokes) {
             val coords = scaled.coords
             val pivots = getPivotIndexes(scaled)
             var prevIdx = 0
@@ -463,8 +471,7 @@ internal object HanziLookupCore {
                 val ay = coords[prevIdx * 2 + 1]
                 val bx = coords[ix * 2]
                 val by = coords[ix * 2 + 1]
-                var dirInt = ((directionRad(ax, ay, bx, by) * 256.0) / (2.0 * PI)).roundToInt() and 0xFF
-                if (dirInt < 0) dirInt += 256
+                val dirInt = directionIndex(ax, ay, bx, by)
                 val segLen = dist(ax, ay, bx, by)
                 val normLen = if (normalizer > 1e-6) min(segLen / normalizer, 1.0) else 0.1
                 val lenInt = (normLen * 255.0).roundToInt().coerceIn(1, 255)
@@ -496,7 +503,7 @@ internal object HanziLookupCore {
             }
             if (allSubStrokes.size >= MAX_CHARACTER_SUB_STROKE_COUNT) break
         }
-        return AnalyzedInput(scaledStrokes.size, allSubStrokes)
+        return AnalyzedInput(analysisStrokes.size, allSubStrokes)
     }
 
     private fun dist(ax: Double, ay: Double, bx: Double, by: Double): Double {
@@ -509,6 +516,115 @@ internal object HanziLookupCore {
         val dx = ax - bx
         val dy = ay - by
         return PI - atan2(dy, dx)
+    }
+
+    private fun directionIndex(ax: Double, ay: Double, bx: Double, by: Double): Int =
+        ((directionRad(ax, ay, bx, by) * 256.0) / (2.0 * PI)).roundToInt() and 0xFF
+
+    private fun directionTurn(a: Int, b: Int): Int {
+        val turn = abs(a - b) and 0xFF
+        return min(turn, 256 - turn)
+    }
+
+    private fun isLocalMaximum(values: DoubleArray, index: Int): Boolean =
+        index > 0 && index < values.lastIndex &&
+            values[index] > values[index - 1] && values[index] > values[index + 1]
+
+    private fun sliceStroke(stroke: ScaledStroke, from: Int, to: Int): ScaledStroke {
+        val count = to - from + 1
+        val coords = DoubleArray(count * 2)
+        stroke.coords.copyInto(
+            coords,
+            destinationOffset = 0,
+            startIndex = from * 2,
+            endIndex = to * 2 + 2
+        )
+        return ScaledStroke(coords, count)
+    }
+
+    /**
+     * When a pen is not lifted between strokes, the drag leaves a straight connector between two
+     * real strokes. Split those connectors back into separate strokes so stroke count and matching
+     * stay aligned with the character's actual strokes.
+     */
+    private fun splitMergedStrokes(strokes: List<ScaledStroke>): List<ScaledStroke> {
+        var split: MutableList<ScaledStroke>? = null
+        for (strokeIndex in strokes.indices) {
+            val stroke = strokes[strokeIndex]
+            val pivots = getPivotIndexes(stroke)
+            if (pivots.size < 4) {
+                split?.add(stroke)
+                continue
+            }
+            val segCount = pivots.size - 1
+            val directions = IntArray(segCount)
+            val lengths = DoubleArray(segCount)
+            for (i in 0 until segCount) {
+                val a = pivots[i]
+                val b = pivots[i + 1]
+                val ax = stroke.coords[a * 2]
+                val ay = stroke.coords[a * 2 + 1]
+                val bx = stroke.coords[b * 2]
+                val by = stroke.coords[b * 2 + 1]
+                directions[i] = directionIndex(ax, ay, bx, by)
+                lengths[i] = dist(ax, ay, bx, by)
+            }
+
+            val dropped = BooleanArray(segCount)
+            var hasDrop = false
+            for (i in 0 until segCount - 1) {
+                if (directionTurn(directions[i], directions[i + 1]) < MERGED_STROKE_TURN) continue
+                val terminal = i + 1 == segCount - 1
+                if (terminal && lengths[i + 1] <= lengths[i] * TERMINAL_EXTENSION_RATIO) continue
+                val dropIndex = when {
+                    isLocalMaximum(lengths, i) -> i
+                    isLocalMaximum(lengths, i + 1) -> i + 1
+                    i == 0 -> i + 1
+                    terminal -> i
+                    lengths[i] < lengths[i + 1] -> i
+                    else -> i + 1
+                }
+                if (dropIndex > 0 && dropIndex < segCount - 1 && !dropped[dropIndex] &&
+                    !dropped[dropIndex - 1] && !dropped[dropIndex + 1]
+                ) {
+                    dropped[dropIndex] = true
+                    hasDrop = true
+                }
+            }
+            if (!hasDrop) {
+                for (j in 1 until segCount - 1) {
+                    val tp = directionTurn(directions[j - 1], directions[j])
+                    val tn = directionTurn(directions[j], directions[j + 1])
+                    val outer = directionTurn(directions[j - 1], directions[j + 1])
+                    if (max(tp, tn) >= SHORT_BRIDGE_TURN &&
+                        outer >= SHORT_BRIDGE_OUTER_TURN &&
+                        lengths[j] >= SHORT_BRIDGE_MIN_LENGTH &&
+                        lengths[j] < min(lengths[j - 1], lengths[j + 1]) * SHORT_BRIDGE_MAX_RATIO
+                    ) {
+                        dropped[j] = true
+                        hasDrop = true
+                        break
+                    }
+                }
+            }
+            if (!hasDrop) {
+                split?.add(stroke)
+                continue
+            }
+            val pieces = split ?: ArrayList<ScaledStroke>(strokes.size + 1).also { list ->
+                for (before in 0 until strokeIndex) list.add(strokes[before])
+                split = list
+            }
+            var from = 0
+            for (i in 0 until segCount) {
+                if (!dropped[i]) continue
+                val leftEnd = pivots[i]
+                if (leftEnd - from >= 1) pieces.add(sliceStroke(stroke, from, leftEnd))
+                from = pivots[i + 1]
+            }
+            if (stroke.count - from >= 2) pieces.add(sliceStroke(stroke, from, stroke.count - 1))
+        }
+        return split ?: strokes
     }
 
     private fun getPivotIndexes(points: ScaledStroke): IntArray {

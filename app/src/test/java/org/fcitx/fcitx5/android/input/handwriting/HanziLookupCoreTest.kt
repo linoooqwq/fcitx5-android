@@ -45,6 +45,29 @@ class HanziLookupCoreTest {
     }
 
     @Test
+    fun mergedAdjacentStrokesStillRankFirst() {
+        val medians = JSONObject(File("src/test/resources/handwriting/medians.json").readText())
+        val failures = mutableListOf<String>()
+        for (character in listOf("五", "是", "我", "请", "让")) {
+            val strokes = readMedianStrokes(medians, character)
+            for (i in 0 until strokes.size - 1) {
+                val merged = strokes.toMutableList().apply {
+                    val combined = strokes[i] + strokes[i + 1]
+                    removeAt(i + 1)
+                    set(i, combined)
+                }
+                val candidates = HanziLookupCore.recognizeRaw(merged, 256f, 256f, 16)
+                val rank = candidates.indexOf(character)
+                if (rank != 0) {
+                    failures += "$character merged ${i + 1}+${i + 2}: " +
+                        "rank=${if (rank < 0) "none" else rank + 1} candidates=$candidates"
+                }
+            }
+        }
+        assertTrue("Merged strokes not ranked first:\n" + failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    @Test
     fun perturbedStrokesRankWithinTopFive() {
         val medians = JSONObject(File("src/test/resources/handwriting/medians.json").readText())
         val report = mutableListOf<String>()
