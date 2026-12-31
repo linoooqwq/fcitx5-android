@@ -7,6 +7,20 @@ import org.json.JSONObject
 
 class OnlineHandwritingTest {
     @Test
+    fun migratesSingleProviderAndPreservesSelectionAcrossSave() {
+        val legacy = JSONObject("""{"endpoint":"https://api.deepseek.com/chat/completions","model":"deepseek-flash","key":"test-key"}""")
+        val migrated = OnlineHandwriting.decodeProviders(legacy)
+        assertEquals(0, migrated.active)
+        assertEquals("api.deepseek.com", migrated.entries.single().name)
+        val second = OnlineHandwriting.Provider("OpenAI", OnlineHandwriting.Config(
+            OnlineHandwriting.DEFAULT_ENDPOINT, OnlineHandwriting.DEFAULT_MODEL, "second-key"))
+        for (active in listOf(-1, 0, 1)) {
+            val providers = OnlineHandwriting.Providers(migrated.entries + second, active)
+            assertEquals(providers, OnlineHandwriting.decodeProviders(OnlineHandwriting.encodeProviders(providers)))
+        }
+    }
+
+    @Test
     fun modelEndpointPreservesProviderPrefixAndQuery() {
         assertEquals("https://api.deepseek.com/models",
             OnlineHandwriting.modelsEndpoint("https://api.deepseek.com/chat/completions").toString())

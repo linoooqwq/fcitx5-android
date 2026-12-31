@@ -354,4 +354,10 @@
     <string name="handwriting_ai_test_no_result">Connected, but the model returned no usable Chinese candidates for the test image.</string>
     <string name="handwriting_ai_auth_failed">Authentication failed (HTTP %1$d). Check the API key and its permissions.</string>
     <string name="handwriting_ai_http_failed">The service returned HTTP %1$d. Check the endpoint, model, or account limits.</string>
+    <string name="handwriting_ai_providers">AI handwriting providers</string>
+    <string name="handwriting_ai_add_provider">Add provider</string>
+    <string name="handwriting_ai_edit_provider">Edit provider</string>
+    <string name="handwriting_ai_provider_name">Provider name</string>
+    <string name="handwriting_ai_delete_provider">Delete provider</string>
+    <string name="handwriting_ai_confirm_delete">Delete provider %1$s?</string>
 </resources>

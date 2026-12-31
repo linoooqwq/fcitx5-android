@@ -354,4 +354,10 @@
     <string name="handwriting_ai_test_no_result">已连通，但模型没有为测试图片返回可用的汉字候选。</string>
     <string name="handwriting_ai_auth_failed">鉴权失败（HTTP %1$d），请检查 API 密钥和权限。</string>
     <string name="handwriting_ai_http_failed">服务返回 HTTP %1$d，请检查接口地址、模型或账户额度。</string>
+    <string name="handwriting_ai_providers">AI 手写服务商</string>
+    <string name="handwriting_ai_add_provider">添加服务商</string>
+    <string name="handwriting_ai_edit_provider">编辑服务商</string>
+    <string name="handwriting_ai_provider_name">服务商名称</string>
+    <string name="handwriting_ai_delete_provider">删除服务商</string>
+    <string name="handwriting_ai_confirm_delete">删除服务商「%1$s」？</string>
 </resources>

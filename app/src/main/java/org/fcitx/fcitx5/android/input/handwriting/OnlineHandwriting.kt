@@ -34,32 +34,56 @@ internal object OnlineHandwriting {
 
     class HttpFailure(val status: Int) : IOException()
 
+    data class Provider(val name: String, val config: Config)
+
+    data class Providers(val entries: List<Provider> = emptyList(), val active: Int = -1)
+
     private fun configFile(context: Context) = AtomicFile(File(context.noBackupFilesDir, "handwriting-ai.json"))
 
     @Synchronized
-    fun load(context: Context): Config? = runCatching {
-        val json = JSONObject(configFile(context).readFully().decodeToString())
-        Config(json.getString("endpoint"), json.getString("model"), json.getString("key"))
-            .takeIf { it.isValid() }
-    }.getOrNull()
+    fun load(context: Context): Config? = loadProviders(context).let { it.entries.getOrNull(it.active)?.config }
 
     @Synchronized
-    fun save(context: Context, config: Config) {
-        require(config.isValid())
+    fun loadProviders(context: Context): Providers = runCatching {
+        decodeProviders(JSONObject(configFile(context).readFully().decodeToString()))
+    }.getOrDefault(Providers())
+
+    internal fun decodeProviders(json: JSONObject): Providers {
+        fun config(item: JSONObject) = Config(item.getString("endpoint"), item.getString("model"), item.getString("key"))
+        val entries = json.optJSONArray("providers")
+        if (entries == null) {
+            val legacy = config(json)
+            return Providers(listOf(Provider(URI(legacy.endpoint).host, legacy)), 0)
+        }
+        return Providers((0 until entries.length()).map { index ->
+            val provider = entries.getJSONObject(index)
+            Provider(provider.getString("name"), config(provider))
+        }, json.getInt("active"))
+    }
+
+    internal fun encodeProviders(providers: Providers): JSONObject {
+        val entries = JSONArray()
+        for ((name, config) in providers.entries) {
+            entries.put(JSONObject().put("name", name).put("endpoint", config.endpoint)
+                .put("model", config.model).put("key", config.key))
+        }
+        return JSONObject().put("providers", entries).put("active", providers.active)
+    }
+
+    @Synchronized
+    fun saveProviders(context: Context, providers: Providers) {
+        require(providers.active == -1 || providers.active in providers.entries.indices)
+        require(providers.entries.all { it.name.isNotBlank() && it.config.isValid() })
         val file = configFile(context)
         val output = file.startWrite()
         try {
-            output.write(JSONObject().put("endpoint", config.endpoint).put("model", config.model)
-                .put("key", config.key).toString().encodeToByteArray())
+            output.write(encodeProviders(providers).toString().encodeToByteArray())
             file.finishWrite(output)
         } catch (e: Exception) {
             file.failWrite(output)
             throw e
         }
     }
-
-    @Synchronized
-    fun clear(context: Context) = configFile(context).delete()
 
     fun recognize(config: Config, strokes: List<List<PointF>>): List<String> {
         val image = encodeInk(strokes)

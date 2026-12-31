@@ -159,7 +159,39 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
 
     private fun showHandwritingAiSettings() {
         val ctx = requireContext()
-        val current = OnlineHandwriting.load(ctx)
+        val providers = OnlineHandwriting.loadProviders(ctx)
+        val names = listOf(getString(R.string.handwriting_ai_disable)) + providers.entries.map { it.name }
+        AlertDialog.Builder(ctx)
+            .setTitle(R.string.handwriting_ai_providers)
+            .setSingleChoiceItems(names.toTypedArray(), providers.active + 1) { dialog, index ->
+                if (saveHandwritingProviders(providers.copy(active = index - 1))) dialog.dismiss()
+            }
+            .setPositiveButton(R.string.handwriting_ai_add_provider) { _, _ -> editHandwritingProvider(providers, -1) }
+            .setNegativeButton(android.R.string.cancel, null)
+            .apply {
+                if (providers.entries.isNotEmpty()) {
+                    setNeutralButton(R.string.handwriting_ai_edit_provider) { _, _ ->
+                        AlertDialog.Builder(ctx)
+                            .setTitle(R.string.handwriting_ai_edit_provider)
+                            .setItems(names.drop(1).toTypedArray()) { _, index -> editHandwritingProvider(providers, index) }
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .show()
+                    }
+                }
+            }.show()
+    }
+
+    private fun saveHandwritingProviders(providers: OnlineHandwriting.Providers): Boolean {
+        val ctx = requireContext()
+        if (runCatching { OnlineHandwriting.saveProviders(ctx, providers) }.isSuccess) return true
+        ctx.toast(getString(R.string.handwriting_ai_save_failed))
+        return false
+    }
+
+    private fun editHandwritingProvider(providers: OnlineHandwriting.Providers, index: Int) {
+        val ctx = requireContext()
+        val provider = providers.entries.getOrNull(index)
+        val current = provider?.config
         val fields = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             val padding = (24 * resources.displayMetrics.density).toInt()
@@ -167,12 +199,13 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
             addView(TextView(ctx).apply { setText(R.string.handwriting_ai_summary) })
         }
         fun field(label: Int, value: String, type: Int) = EditText(ctx).apply {
-            inputType = type
             setSingleLine(true)
+            inputType = type
             setHint(label)
             setText(value)
             fields.addView(this)
         }
+        val name = field(R.string.handwriting_ai_provider_name, provider?.name.orEmpty(), InputType.TYPE_CLASS_TEXT)
         val endpoint = field(R.string.handwriting_ai_endpoint,
             current?.endpoint ?: OnlineHandwriting.DEFAULT_ENDPOINT,
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
@@ -197,7 +230,21 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
             .setNegativeButton(android.R.string.cancel, null)
             .apply {
                 if (current != null) {
-                    setNeutralButton(R.string.handwriting_ai_disable) { _, _ -> OnlineHandwriting.clear(ctx) }
+                    setNeutralButton(R.string.handwriting_ai_delete_provider) { _, _ ->
+                        AlertDialog.Builder(ctx)
+                            .setMessage(getString(R.string.handwriting_ai_confirm_delete, provider?.name.orEmpty()))
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .setPositiveButton(android.R.string.ok) { _, _ ->
+                                val entries = providers.entries.toMutableList().apply { removeAt(index) }
+                                val active = when {
+                                    providers.active == index -> -1
+                                    providers.active > index -> providers.active - 1
+                                    else -> providers.active
+                                }
+                                saveHandwritingProviders(OnlineHandwriting.Providers(entries, active))
+                                showHandwritingAiSettings()
+                            }.show()
+                    }
                 }
             }.show()
         var requestJob: Job? = null
@@ -268,12 +315,23 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
         }
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val config = readConfig()
+            val providerName = name.text.toString().trim()
+            if (providerName.isEmpty()) {
+                name.error = getString(R.string.handwriting_ai_provider_name)
+                return@setOnClickListener
+            }
             if (!config.isValid()) {
                 ctx.toast(getString(R.string.handwriting_ai_invalid))
                 return@setOnClickListener
             }
-            if (runCatching { OnlineHandwriting.save(ctx, config) }.isSuccess) dialog.dismiss()
-            else ctx.toast(getString(R.string.handwriting_ai_save_failed))
+            val entry = OnlineHandwriting.Provider(providerName, config)
+            val entries = providers.entries.toMutableList()
+            if (index < 0) entries.add(entry) else entries[index] = entry
+            val active = if (providers.entries.isEmpty()) 0 else providers.active
+            if (saveHandwritingProviders(OnlineHandwriting.Providers(entries, active))) {
+                dialog.dismiss()
+                showHandwritingAiSettings()
+            }
         }
     }
 }
