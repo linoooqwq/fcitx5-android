@@ -90,7 +90,9 @@ internal object OnlineHandwriting {
         val content = JSONArray()
             .put(JSONObject().put("type", "text").put("text",
                 "Identify the single handwritten Chinese character in this image. " +
-                    "Return up to five likely single Han characters, most likely first, " +
+                    "Expect cursive or loosely written strokes, including joined, skipped, or distorted strokes. " +
+                    "Compare the overall layout and the positions of radicals and components. " +
+                    "If several characters are plausible, return up to five likely single Han characters, most likely first, " +
                     "one per line, with no other text. Return an empty response if unreadable."))
             .put(JSONObject().put("type", "image_url").put("image_url",
                 JSONObject().put("url", "data:image/png;base64,$image")))
@@ -169,9 +171,19 @@ internal object OnlineHandwriting {
         }
     }
 
+    private val candidatePrefix = Regex("""^(?:\d+[.)、．）]\s*|[-*•]\s+)""")
+    private val candidateSeparator = Regex("""[\s,，、]+""")
+
     internal fun parseCandidates(text: String): List<String> = text.lineSequence()
-        .map { it.trim() }
-        .filter { it.codePointCount(0, it.length) == 1 && isHan(it.codePointAt(0)) }
+        .flatMap { line ->
+            val candidates = line.trim().replaceFirst(candidatePrefix, "")
+                .split(candidateSeparator).filter { it.isNotEmpty() }
+            if (candidates.all { it.codePointCount(0, it.length) == 1 && isHan(it.codePointAt(0)) }) {
+                candidates.asSequence()
+            } else {
+                emptySequence()
+            }
+        }
         .distinct()
         .take(5)
         .toList()
@@ -187,23 +199,25 @@ internal object OnlineHandwriting {
         val right = points.maxOf { it.x }
         val top = points.minOf { it.y }
         val bottom = points.maxOf { it.y }
-        val scale = 208f / maxOf(right - left, bottom - top, 1f)
-        fun x(p: PointF) = (p.x - (left + right) / 2) * scale + 128
-        fun y(p: PointF) = (p.y - (top + bottom) / 2) * scale + 128
+        val imageSize = 512
+        val center = imageSize / 2f
+        val scale = (imageSize - 96f) / maxOf(right - left, bottom - top, 1f)
+        fun x(p: PointF) = (p.x - (left + right) / 2) * scale + center
+        fun y(p: PointF) = (p.y - (top + bottom) / 2) * scale + center
 
-        val bitmap = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+        val bitmap = Bitmap.createBitmap(imageSize, imageSize, Bitmap.Config.ARGB_8888)
         try {
             val canvas = Canvas(bitmap)
             canvas.drawColor(Color.WHITE)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.BLACK
-                strokeWidth = 8f
+                strokeWidth = 10f
                 strokeCap = Paint.Cap.ROUND
             }
             for (stroke in strokes) {
                 if (stroke.isEmpty()) continue
                 val start = stroke.first()
-                canvas.drawCircle(x(start), y(start), 4f, paint)
+                canvas.drawCircle(x(start), y(start), paint.strokeWidth / 2, paint)
                 for (i in 1 until stroke.size) {
                     val a = stroke[i - 1]
                     val b = stroke[i]

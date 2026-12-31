@@ -54,6 +54,12 @@ class OnlineHandwritingTest {
     }
 
     @Test
+    fun modelOutputAcceptsNumberedAndSeparatedCandidates() {
+        val response = "候选字\n1. 藏\n2、臧\n- 葬、𠮷，藏\n可能是 藏"
+        assertEquals(listOf("藏", "臧", "葬", "𠮷"), OnlineHandwriting.parseCandidates(response))
+    }
+
+    @Test
     fun personalMatchWrapsDirectionAndRequiresSameStrokeCount() {
         val sample = byteArrayOf(1, -1, 100, 60, 60)
         assertEquals(0.5, PersonalHandwriting.distance(sample, byteArrayOf(1, 1, 100, 60, 60)), 0.0)
