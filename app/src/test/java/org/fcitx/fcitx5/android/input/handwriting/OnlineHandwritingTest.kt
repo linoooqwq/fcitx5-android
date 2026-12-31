@@ -29,6 +29,19 @@ class OnlineHandwritingTest {
     }
 
     @Test
+    fun baseAndFullAddressesResolveToTheSameProviderRoutes() {
+        val base = "https://developer.amd.com.cn/radeon/api/v1"
+        val query = "?project=abc%2Fdef"
+        for (path in listOf("", "/", "/chat/completions", "/models")) {
+            val address = base + path + query
+            assertEquals("$base/models$query", OnlineHandwriting.modelsEndpoint(address).toString())
+            assertEquals("$base/chat/completions$query", OnlineHandwriting.chatEndpoint(address).toString())
+        }
+        assertEquals("https://api.deepseek.com/chat/completions",
+            OnlineHandwriting.chatEndpoint("https://api.deepseek.com").toString())
+    }
+
+    @Test
     fun modelListSkipsMissingIdsAndDeduplicates() {
         val payload = JSONObject("""{"data":[{"id":"b"},{},{"id":"a"},{"id":"a"},{"id":null}]}""")
         assertEquals(listOf("a", "b"), OnlineHandwriting.parseModels(payload))

@@ -348,7 +348,6 @@
     <string name="handwriting_ai_test_connection">测试连通性</string>
     <string name="handwriting_ai_checking">正在请求…</string>
     <string name="handwriting_ai_missing_credentials">请填写 HTTPS 接口地址和 API 密钥。</string>
-    <string name="handwriting_ai_models_unsupported_endpoint">获取模型需要使用以 /chat/completions 结尾的接口地址。</string>
     <string name="handwriting_ai_no_models">服务没有返回模型。</string>
     <string name="handwriting_ai_test_passed">连通性测试通过，模型返回了测试图片的候选字。</string>
     <string name="handwriting_ai_test_no_result">已连通，但模型没有为测试图片返回可用的汉字候选。</string>

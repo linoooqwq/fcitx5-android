@@ -283,11 +283,6 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
                 status.setText(R.string.handwriting_ai_missing_credentials)
                 return@setOnClickListener
             }
-            val validPath = runCatching { OnlineHandwriting.modelsEndpoint(config.endpoint) }.isSuccess
-            if (!validPath) {
-                status.setText(R.string.handwriting_ai_models_unsupported_endpoint)
-                return@setOnClickListener
-            }
             runCheck(config, { OnlineHandwriting.listModels(config) }) { models ->
                 if (models.isEmpty()) {
                     status.setText(R.string.handwriting_ai_no_models)

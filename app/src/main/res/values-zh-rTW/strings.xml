@@ -343,7 +343,6 @@
     <string name="handwriting_ai_test_connection">測試連線</string>
     <string name="handwriting_ai_checking">正在請求…</string>
     <string name="handwriting_ai_missing_credentials">請填寫 HTTPS API 網址和 API 金鑰。</string>
-    <string name="handwriting_ai_models_unsupported_endpoint">取得模型需要使用以 /chat/completions 結尾的 API 網址。</string>
     <string name="handwriting_ai_no_models">服務沒有傳回模型。</string>
     <string name="handwriting_ai_test_passed">連線測試通過，模型傳回了測試圖片的候選字。</string>
     <string name="handwriting_ai_test_no_result">已連線，但模型沒有為測試圖片傳回可用的漢字候選。</string>

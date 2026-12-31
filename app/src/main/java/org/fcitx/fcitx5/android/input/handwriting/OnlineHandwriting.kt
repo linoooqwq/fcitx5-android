@@ -98,7 +98,7 @@ internal object OnlineHandwriting {
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
             .toString().encodeToByteArray()
 
-        val response = request(URI(config.endpoint), config.key, request)
+        val response = request(chatEndpoint(config.endpoint), config.key, request)
         val message = response.getJSONArray("choices").getJSONObject(0)
             .getJSONObject("message").optString("content")
         return parseCandidates(message)
@@ -116,12 +116,16 @@ internal object OnlineHandwriting {
     fun listModels(config: Config): List<String> =
         parseModels(request(modelsEndpoint(config.endpoint), config.key))
 
-    internal fun modelsEndpoint(endpoint: String): URI {
+    internal fun modelsEndpoint(endpoint: String): URI = apiEndpoint(endpoint, "/models")
+
+    internal fun chatEndpoint(endpoint: String): URI = apiEndpoint(endpoint, "/chat/completions")
+
+    private fun apiEndpoint(endpoint: String, route: String): URI {
         val uri = URI(endpoint)
         val path = uri.rawPath.trimEnd('/')
-        require(path.endsWith("/chat/completions"))
+        val base = path.removeSuffix("/chat/completions").removeSuffix("/models")
         val query = uri.rawQuery?.let { "?$it" }.orEmpty()
-        return URI("https://${uri.rawAuthority}${path.removeSuffix("/chat/completions")}/models$query")
+        return URI("https://${uri.rawAuthority}$base$route$query")
     }
 
     internal fun parseModels(response: JSONObject): List<String> {

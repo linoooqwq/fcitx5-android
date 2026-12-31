@@ -348,7 +348,6 @@
     <string name="handwriting_ai_test_connection">Test connection</string>
     <string name="handwriting_ai_checking">Checking…</string>
     <string name="handwriting_ai_missing_credentials">Enter the HTTPS endpoint and API key.</string>
-    <string name="handwriting_ai_models_unsupported_endpoint">To get models, use an endpoint ending in /chat/completions.</string>
     <string name="handwriting_ai_no_models">The service returned no models.</string>
     <string name="handwriting_ai_test_passed">Connected. The model returned candidates for the test image.</string>
     <string name="handwriting_ai_test_no_result">Connected, but the model returned no usable Chinese candidates for the test image.</string>
