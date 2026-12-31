@@ -7,6 +7,28 @@ import org.json.JSONObject
 
 class OnlineHandwritingTest {
     @Test
+    fun usesFastModeOnlyForOfficialDeepSeekFlash() {
+        val official = OnlineHandwriting.chatEndpoint("https://api.deepseek.com")
+        val gateway = OnlineHandwriting.chatEndpoint("https://example.com/v1")
+        val hints = listOf("藏", "藏", "invalid", "臧")
+        val request = OnlineHandwriting.recognitionRequest("deepseek-flash", official, "test", 13, hints)
+        assertEquals("disabled", request.getJSONObject("thinking").getString("type"))
+        val content = request.getJSONArray("messages").getJSONObject(0).getJSONArray("content")
+        val text = content.getJSONObject(0).getString("text")
+        assertEquals(true, text.contains("13 pen strokes") && text.contains("藏、臧") && !text.contains("invalid"))
+        val generic = OnlineHandwriting.recognitionRequest("deepseek-flash", gateway, "test", 13, hints)
+        assertEquals(false, generic.has("thinking"))
+        assertEquals(false, generic.has("max_tokens"))
+    }
+
+    @Test
+    fun acceptsCandidatesInAFencedJsonArray() {
+        val fence = Char(96).toString().repeat(3)
+        val response = fence + "json\n[\"藏\", \"臧\", \"藏\", \"不确定\", 1]\n" + fence
+        assertEquals(listOf("藏", "臧"), OnlineHandwriting.parseCandidates(response))
+    }
+
+    @Test
     fun migratesSingleProviderAndPreservesSelectionAcrossSave() {
         val legacy = JSONObject("""{"endpoint":"https://api.deepseek.com/chat/completions","model":"deepseek-flash","key":"test-key"}""")
         val migrated = OnlineHandwriting.decodeProviders(legacy)

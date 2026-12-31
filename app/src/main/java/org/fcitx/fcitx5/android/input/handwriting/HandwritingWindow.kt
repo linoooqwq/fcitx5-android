@@ -358,10 +358,11 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>(), 
         val editor = service.currentInputEditorInfo
         val strokes = ink
         if (!canSendInk(editor) || strokes.isEmpty() || onlineJob != null) return
+        val hints = localCandidates
         val gen = recognizeGen
         onlineJob = service.lifecycleScope.launch {
             val result = try {
-                withContext(Dispatchers.IO) { OnlineHandwriting.recognize(config, strokes) }
+                withContext(Dispatchers.IO) { OnlineHandwriting.recognize(config, strokes, hints) }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

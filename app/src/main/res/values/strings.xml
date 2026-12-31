@@ -335,7 +335,7 @@
     <string name="handwriting_ai_action">AI</string>
     <string name="handwriting_ai_wait">AI…</string>
     <string name="handwriting_ai_settings">Online handwriting recognition</string>
-    <string name="handwriting_ai_summary">Tap AI in handwriting mode to send the current character’s strokes as an image to your configured provider. Use a vision model with an OpenAI-compatible Chat Completions endpoint.</string>
+    <string name="handwriting_ai_summary">Tap AI in handwriting mode to send the current handwriting image, stroke count and available offline candidates to your configured provider. Use a vision model with an OpenAI-compatible Chat Completions endpoint.</string>
     <string name="handwriting_ai_endpoint">HTTPS API endpoint</string>
     <string name="handwriting_ai_model">Vision model</string>
     <string name="handwriting_ai_key">API key</string>

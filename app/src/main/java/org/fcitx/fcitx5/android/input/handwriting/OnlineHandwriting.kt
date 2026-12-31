@@ -85,25 +85,51 @@ internal object OnlineHandwriting {
         }
     }
 
-    fun recognize(config: Config, strokes: List<List<PointF>>): List<String> {
+    fun recognize(
+        config: Config,
+        strokes: List<List<PointF>>,
+        localCandidates: List<String> = emptyList()
+    ): List<String> {
         val image = encodeInk(strokes)
-        val content = JSONArray()
-            .put(JSONObject().put("type", "text").put("text",
-                "Identify the single handwritten Chinese character in this image. " +
-                    "Expect cursive or loosely written strokes, including joined, skipped, or distorted strokes. " +
-                    "Compare the overall layout and the positions of radicals and components. " +
-                    "If several characters are plausible, return up to five likely single Han characters, most likely first, " +
-                    "one per line, with no other text. Return an empty response if unreadable."))
-            .put(JSONObject().put("type", "image_url").put("image_url",
-                JSONObject().put("url", "data:image/png;base64,$image")))
-        val request = JSONObject().put("model", config.model)
-            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
-            .toString().encodeToByteArray()
-
-        val response = request(chatEndpoint(config.endpoint), config.key, request)
+        val endpoint = chatEndpoint(config.endpoint)
+        val request = recognitionRequest(config.model, endpoint, image, strokes.count { it.isNotEmpty() }, localCandidates)
+        val response = request(endpoint, config.key, request.toString().encodeToByteArray())
         val message = response.getJSONArray("choices").getJSONObject(0)
             .getJSONObject("message").optString("content")
         return parseCandidates(message)
+    }
+
+    internal fun recognitionRequest(
+        model: String,
+        endpoint: URI,
+        image: String,
+        strokeCount: Int,
+        localCandidates: List<String>
+    ): JSONObject {
+        val hints = localCandidates.asSequence().filter(::isSingleHan).distinct().take(6).toList()
+        val prompt = buildString {
+            append("Identify the single handwritten Chinese character in this image. ")
+            append("The writer made $strokeCount pen strokes. Cursive strokes may be joined, omitted or distorted. ")
+            append("Use the overall structure and the positions of radicals to distinguish similar characters. ")
+            if (hints.isNotEmpty()) {
+                append("Tentative offline guesses: ${hints.joinToString("、")}. ")
+                append("Check each against the image and include better matches outside this list. ")
+            }
+            append("Output up to five plausible single Han characters, in likelihood order, one per line. ")
+            append("Give no explanation. If none is plausible, output an empty list.")
+        }
+        val content = JSONArray()
+            .put(JSONObject().put("type", "text").put("text", prompt))
+            .put(JSONObject().put("type", "image_url").put("image_url",
+                JSONObject().put("url", "data:image/png;base64,$image")))
+        return JSONObject().put("model", model)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
+            .apply {
+                if (endpoint.host.equals("api.deepseek.com", ignoreCase = true) && model == "deepseek-flash") {
+                    put("thinking", JSONObject().put("type", "disabled"))
+                    put("max_tokens", 96)
+                }
+            }
     }
 
     fun testConnection(config: Config): Boolean {
@@ -174,19 +200,33 @@ internal object OnlineHandwriting {
     private val candidatePrefix = Regex("""^(?:\d+[.)、．）]\s*|[-*•]\s+)""")
     private val candidateSeparator = Regex("""[\s,，、]+""")
 
-    internal fun parseCandidates(text: String): List<String> = text.lineSequence()
-        .flatMap { line ->
-            val candidates = line.trim().replaceFirst(candidatePrefix, "")
-                .split(candidateSeparator).filter { it.isNotEmpty() }
-            if (candidates.all { it.codePointCount(0, it.length) == 1 && isHan(it.codePointAt(0)) }) {
-                candidates.asSequence()
-            } else {
-                emptySequence()
+    internal fun parseCandidates(text: String): List<String> {
+        val payload = text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        if (payload.startsWith('[')) {
+            val array = runCatching { JSONArray(payload) }.getOrNull()
+            if (array != null) {
+                return (0 until array.length()).asSequence()
+                    .mapNotNull { array.opt(it) as? String }
+                    .map { it.trim() }.filter(::isSingleHan).distinct().take(5).toList()
             }
         }
-        .distinct()
-        .take(5)
-        .toList()
+        return payload.lineSequence()
+            .flatMap { line ->
+                val candidates = line.trim().replaceFirst(candidatePrefix, "")
+                    .split(candidateSeparator).filter { it.isNotEmpty() }
+                if (candidates.all(::isSingleHan)) {
+                    candidates.asSequence()
+                } else {
+                    emptySequence()
+                }
+            }
+            .distinct()
+            .take(5)
+            .toList()
+    }
+
+    private fun isSingleHan(text: String): Boolean =
+        text.codePointCount(0, text.length) == 1 && isHan(text.codePointAt(0))
 
     internal fun isHan(codePoint: Int): Boolean = codePoint == 0x3007 ||
         codePoint in 0x3400..0x4DBF || codePoint in 0x4E00..0x9FFF ||

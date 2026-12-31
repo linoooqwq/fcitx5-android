@@ -335,7 +335,7 @@
     <string name="handwriting_ai_action">AI 识字</string>
     <string name="handwriting_ai_wait">识别中…</string>
     <string name="handwriting_ai_settings">联网 AI 手写识字</string>
-    <string name="handwriting_ai_summary">在手写面板点「AI 识字」后，输入法会把当前单字的笔迹图片发给你配置的服务商。请使用支持图片输入且兼容 OpenAI Chat Completions 的接口。</string>
+    <string name="handwriting_ai_summary">在手写面板点「AI 识字」后，输入法会将当前单字的笔迹图片、笔画数和已有的离线候选发给你配置的服务商。请使用支持图片输入且兼容 OpenAI Chat Completions 的接口。</string>
     <string name="handwriting_ai_endpoint">HTTPS 接口地址</string>
     <string name="handwriting_ai_model">视觉模型名称</string>
     <string name="handwriting_ai_key">API 密钥</string>
