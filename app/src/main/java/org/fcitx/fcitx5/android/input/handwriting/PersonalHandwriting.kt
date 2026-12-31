@@ -12,11 +12,11 @@ internal object PersonalHandwriting {
     private const val MAX_SAMPLES = 128
     private const val MAX_DISTANCE = 14.0
 
-    private data class Sample(val character: String, val ink: ByteArray)
+    internal data class Sample(val character: String, val ink: ByteArray)
 
     private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "handwriting-samples.json"))
 
-    private fun read(file: AtomicFile): List<Sample> = runCatching {
+    internal fun read(file: AtomicFile): List<Sample> = runCatching {
         val entries = JSONArray(file.readFully().decodeToString())
         (0 until entries.length()).map { i ->
             val entry = entries.getJSONArray(i)
@@ -27,19 +27,26 @@ internal object PersonalHandwriting {
     @Synchronized
     fun suggest(context: Context, ink: ByteArray): List<String> {
         if (ink.isEmpty()) return emptyList()
-        return read(file(context)).mapNotNull { sample ->
+        return suggest(read(file(context)), ink, 3)
+    }
+
+    internal fun suggest(samples: List<Sample>, ink: ByteArray, limit: Int): List<String> =
+        samples.mapNotNull { sample ->
             val distance = distance(ink, sample.ink)
             (sample.character to distance).takeIf { distance <= MAX_DISTANCE }
-        }.sortedBy { it.second }.map { it.first }.distinct().take(3)
-    }
+        }.sortedBy { it.second }.map { it.first }.distinct().take(limit)
 
     @Synchronized
     fun learn(context: Context, character: String, ink: ByteArray) {
         if (ink.isEmpty()) return
         val file = file(context)
         val samples = read(file).filterNot { it.character == character && distance(ink, it.ink) < 4.0 }
+        write(file, (samples + Sample(character, ink)).takeLast(MAX_SAMPLES))
+    }
+
+    internal fun write(file: AtomicFile, samples: List<Sample>) {
         val entries = JSONArray()
-        for (sample in (samples + Sample(character, ink)).takeLast(MAX_SAMPLES)) {
+        for (sample in samples) {
             entries.put(JSONArray().put(sample.character).put(Base64.encodeToString(sample.ink, Base64.NO_WRAP)))
         }
         val stream = file.startWrite()

@@ -359,4 +359,9 @@
     <string name="handwriting_ai_provider_name">Provider name</string>
     <string name="handwriting_ai_delete_provider">Delete provider</string>
     <string name="handwriting_ai_confirm_delete">Delete provider %1$s?</string>
+    <string name="handwriting_import_title">Import handwriting samples</string>
+    <string name="handwriting_import_summary">Choose an extracted CASIA .pot file to replace the imported offline samples.</string>
+    <string name="handwriting_import_done">Imported %1$d handwriting samples.</string>
+    <string name="handwriting_import_failed">Import failed. Choose a valid .pot file with up to 12,000 records.</string>
+    <string name="handwriting_import_clear">Clear imported handwriting samples?</string>
 </resources>

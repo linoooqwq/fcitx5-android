@@ -188,7 +188,7 @@ internal object OnlineHandwriting {
         .take(5)
         .toList()
 
-    private fun isHan(codePoint: Int): Boolean = codePoint == 0x3007 ||
+    internal fun isHan(codePoint: Int): Boolean = codePoint == 0x3007 ||
         codePoint in 0x3400..0x4DBF || codePoint in 0x4E00..0x9FFF ||
         codePoint in 0xF900..0xFAFF || codePoint in 0x20000..0x2EE5F ||
         codePoint in 0x2F800..0x2FA1F || codePoint in 0x30000..0x3347F

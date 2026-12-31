@@ -30,6 +30,7 @@ import org.fcitx.fcitx5.android.data.UserDataManager
 import org.fcitx.fcitx5.android.data.prefs.AppPrefs
 import org.fcitx.fcitx5.android.data.prefs.ManagedPreferenceFragment
 import org.fcitx.fcitx5.android.input.handwriting.OnlineHandwriting
+import org.fcitx.fcitx5.android.input.handwriting.ImportedHandwriting
 import org.fcitx.fcitx5.android.input.handwriting.PersonalHandwriting
 import org.fcitx.fcitx5.android.ui.common.withLoadingDialog
 import org.fcitx.fcitx5.android.ui.main.MainViewModel
@@ -52,9 +53,27 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
     private lateinit var exportLauncher: ActivityResultLauncher<String>
 
     private lateinit var importLauncher: ActivityResultLauncher<String>
+    private lateinit var handwritingSamplesLauncher: ActivityResultLauncher<String>
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handwritingSamplesLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri == null) return@registerForActivityResult
+            val ctx = requireContext()
+            lifecycleScope.withLoadingDialog(ctx) {
+                try {
+                    val count = withContext(Dispatchers.IO) {
+                        val input = requireNotNull(ctx.contentResolver.openInputStream(uri))
+                        input.use { ImportedHandwriting.replace(ctx, it) }
+                    }
+                    ctx.toast(getString(R.string.handwriting_import_done, count))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    ctx.toast(R.string.handwriting_import_failed)
+                }
+            }
+        }
         importLauncher =
             registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
                 if (uri == null) return@registerForActivityResult
@@ -110,6 +129,25 @@ class AdvancedSettingsFragment : ManagedPreferenceFragment(AppPrefs.getInstance(
         val ctx = requireContext()
         screen.addPreference(R.string.handwriting_ai_settings, R.string.handwriting_ai_summary) {
             showHandwritingAiSettings()
+        }
+        screen.addPreference(R.string.handwriting_import_title, R.string.handwriting_import_summary) {
+            handwritingSamplesLauncher.launch("*/*")
+        }
+        screen.addPreference(R.string.handwriting_import_clear) {
+            AlertDialog.Builder(ctx)
+                .setMessage(R.string.handwriting_import_clear)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    lifecycleScope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { ImportedHandwriting.clear(ctx) }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            ctx.toast(R.string.handwriting_ai_save_failed)
+                        }
+                    }
+                }.show()
         }
         screen.addPreference(R.string.handwriting_ai_clear_samples) {
             AlertDialog.Builder(ctx)

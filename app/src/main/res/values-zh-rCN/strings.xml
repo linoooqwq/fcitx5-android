@@ -359,4 +359,9 @@
     <string name="handwriting_ai_provider_name">服务商名称</string>
     <string name="handwriting_ai_delete_provider">删除服务商</string>
     <string name="handwriting_ai_confirm_delete">删除服务商「%1$s」？</string>
+    <string name="handwriting_import_title">导入真人笔迹</string>
+    <string name="handwriting_import_summary">选择解压后的 CASIA .pot 文件，替换已导入的离线样本。</string>
+    <string name="handwriting_import_done">已导入 %1$d 条笔迹样本。</string>
+    <string name="handwriting_import_failed">导入失败，请选择有效的 .pot 文件，最多支持 12000 条记录。</string>
+    <string name="handwriting_import_clear">清除已导入的笔迹样本？</string>
 </resources>

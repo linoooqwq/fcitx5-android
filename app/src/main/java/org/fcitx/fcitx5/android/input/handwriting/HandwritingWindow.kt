@@ -313,8 +313,9 @@ class HandwritingWindow : InputWindow.ExtendedInputWindow<HandwritingWindow>(), 
                     PersonalHandwriting.suggest(context, HanziLookupCore.inkFeatures(strokes, width, height))
                 }
             } else emptyList()
+            val imported = withContext(Dispatchers.IO) { ImportedHandwriting.suggest(context, strokes) }
             if (gen != recognizeGen) return@launch
-            localCandidates = (personalized + matches).distinct().take(16)
+            localCandidates = (personalized + imported + matches).distinct().take(16)
             val candidates = (onlineCandidates + localCandidates).distinct()
             if (candidates.isEmpty()) {
                 renderMessage(context.getString(R.string.handwriting_no_match))
